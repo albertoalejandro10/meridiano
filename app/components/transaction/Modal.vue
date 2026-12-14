@@ -2,13 +2,25 @@
 import { transactionSchema, type TransactionInput } from '~~/shared/schemas'
 
 const { t } = useI18n()
-const { formatMoney } = useLocaleFormat()
+const { formatMoney, formatFullDate } = useLocaleFormat()
 const { categoryLabel, sortCategories } = useCategoryLabel()
 
 const transactionsStore = useTransactionsStore()
-// `editing` doubles as the mode switch: set → edit that transaction, unset → create.
+// `editing` doubles as the mode switch: with an id → edit that transaction,
+// without → create (possibly prefilled from an account page's shortcut).
 const { modalOpen: open, editing: transaction } = storeToRefs(transactionsStore)
 const { createTransaction, updateTransaction } = transactionsStore
+const isEdit = computed(() => !!transaction.value && 'id' in transaction.value)
+
+// Opened from a monthly bill's Pay: the new row is linked to that bill, and
+// the form says so — with the last payment, since that's what was prefilled.
+const { templates: bills } = storeToRefs(useRecurringStore())
+const payingBill = computed(() => {
+  const recurringId = !isEdit.value ? transaction.value?.recurringId : null
+  if (!recurringId) return null
+  const bill = bills.value.find(b => b.id === recurringId)
+  return bill ? { bill, lastPayment: bill.payments[0] ?? null } : null
+})
 
 const { accounts } = storeToRefs(useAccountsStore())
 const { data: categories } = useCategories()
@@ -84,16 +96,31 @@ const onSubmit = () => submit(() => {
     date: new Date(state.date),
     description: state.description || null,
   }
-  return transaction.value
-    ? updateTransaction(transaction.value.id, payload)
-    : createTransaction(payload)
+  const row = transaction.value
+  return row && 'id' in row
+    ? updateTransaction(row.id, payload)
+    // Edit leaves recurringId out, so the partial PATCH keeps any link.
+    : createTransaction({ ...payload, recurringId: row?.recurringId ?? null })
 })
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="transaction ? $t('transactions.modal.editTitle') : $t('transactions.modal.newTitle')">
+  <UModal v-model:open="open" :title="isEdit ? $t('transactions.modal.editTitle') : $t('transactions.modal.newTitle')">
     <template #body>
       <UForm :schema="transactionSchema" :state="state" class="space-y-4" @submit="onSubmit">
+        <div v-if="payingBill" class="flex items-start gap-2 rounded-md bg-elevated/50 px-3 py-2 text-sm">
+          <UIcon name="i-lucide-receipt-text" class="mt-0.5 size-4 shrink-0 text-muted" />
+          <p class="min-w-0">
+            <span class="font-medium">{{ $t('recurring.paying', { description: payingBill.bill.description }) }}</span>
+            <span v-if="payingBill.lastPayment" class="block text-xs text-muted">
+              {{ $t('recurring.lastPaidOn', {
+                amount: formatMoney(payingBill.lastPayment.amount, payingBill.lastPayment.currency),
+                date: formatFullDate(payingBill.lastPayment.date),
+              }) }}
+            </span>
+          </p>
+        </div>
+
         <UFormField name="type">
           <UTabs
             :model-value="state.type"
@@ -110,7 +137,7 @@ const onSubmit = () => submit(() => {
           <UInput
             v-model.number="state.amount"
             type="number"
-            step="0.01"
+            :step="amountStep(accountCurrency)"
             min="0"
             placeholder="0.00"
             size="xl"
@@ -171,7 +198,7 @@ const onSubmit = () => submit(() => {
 
         <!-- "Add" rather than the generic "Create" — this is the app's most-used form. -->
         <ModalActions
-          :submit-label="transaction ? $t('common.save') : $t('common.add')"
+          :submit-label="isEdit ? $t('common.save') : $t('common.add')"
           :saving="saving"
           @cancel="open = false"
         />

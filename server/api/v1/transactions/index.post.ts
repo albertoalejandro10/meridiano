@@ -10,40 +10,13 @@ export default defineEventHandler(async (event) => {
   })
   if (!account) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
   if (body.categoryId) await requireOwnCategory(userId, body.categoryId)
+  if (body.recurringId) await requireOwnRecurring(userId, body.recurringId, account.currency)
 
-  // Auto-categorization rules only fill a missing category — an explicit
-  // user choice (including "no category" with no description) is never overridden.
-  if (!body.categoryId && body.description) {
-    body.categoryId = matchCategory(body.description, body.type, await getActiveRules(userId)) ?? undefined
-  }
-
-  const { amount, date, internalFee, externalFee, ...rest } = body
-  const id = crypto.randomUUID()
-  const rows: (typeof schema.transactions.$inferInsert)[] = [{
-    ...rest,
-    id,
-    amount: toAmount(amount),
-    date: toDateStr(date),
-    currency: account.currency,
-    userId,
-  }]
-  // Optional fees: linked EXPENSE rows on the same account (e.g. a receiving
-  // fee on an income), removed with their parent via the feeOfId cascade.
-  const feesCategoryId = (internalFee || externalFee) ? await ensureFeesCategory(userId) : null
-  const feeRow = (kind: 'INTERNAL' | 'EXTERNAL', fee: number) => ({
-    userId,
-    accountId: account.id,
-    categoryId: feesCategoryId,
-    type: 'EXPENSE' as const,
-    amount: toAmount(fee),
-    currency: account.currency,
-    date: toDateStr(date),
-    description: kind === 'INTERNAL' ? 'Internal fee' : 'External fee',
-    feeOfId: id,
-    feeKind: kind,
-  })
-  if (internalFee) rows.push(feeRow('INTERNAL', internalFee))
-  if (externalFee) rows.push(feeRow('EXTERNAL', externalFee))
+  const { accountId: _accountId, ...input } = body
+  // Rules only matter when they could fill a category; skip the query otherwise.
+  const rules = !body.categoryId && body.description ? await getActiveRules(userId) : []
+  const feesCategoryId = (body.internalFee || body.externalFee) ? await ensureFeesCategory(userId) : null
+  const { id, rows } = buildTransactionRows(userId, account, input, { rules, feesCategoryId })
   await db.insert(schema.transactions).values(rows)
 
   return db.query.transactions.findFirst({

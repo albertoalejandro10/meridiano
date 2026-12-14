@@ -1,4 +1,4 @@
-import type { TransactionInput, TransferInput } from '~~/shared/schemas'
+import type { TransactionBatchInput, TransactionInput, TransferInput } from '~~/shared/schemas'
 
 // Row shape the transaction modal edits — satisfied by items from any
 // transactions list (the store's base page or a filter-keyed page list).
@@ -15,6 +15,45 @@ export interface TransactionRow {
   internalFee?: string | number | null
   externalFee?: string | number | null
   feeOfId?: string | null
+  // The monthly bill this row pays, when it was entered through a bill's Pay.
+  recurringId?: string | null
+}
+
+// What a shortcut (an account page's "add to this account") hands the modal —
+// no id, so it opens in create mode with these fields filled in.
+export type TransactionPrefill = Partial<Omit<TransactionRow, 'id'>>
+
+// The account batch entry writes into: always the untouched (native-currency)
+// account, never a USD-valued shadow — `balance` drives the projected balance.
+export interface BatchAccount {
+  id: string
+  name: string
+  type: string
+  currency: string
+  balance: number
+}
+
+// Opened from reconcile: the difference (real − recorded) still to explain, so
+// the grid can count it down as rows are added.
+export interface BatchTarget {
+  diff: number
+}
+
+// Which side of a transfer a shortcut has already picked.
+export type TransferPrefill = Partial<Pick<TransferInput, 'fromAccountId' | 'toAccountId'>>
+
+// A saved transfer as the transfer modal edits it (GET /api/v1/transfers/:id):
+// both legs joined back into from/to, plus each leg's fee.
+export interface TransferDetail {
+  transferId: string
+  fromAccountId: string
+  toAccountId: string
+  amount: number
+  receivedAmount: number | null
+  internalFee: number | null
+  externalFee: number | null
+  date: string
+  description: string | null
 }
 
 export const useTransactionsStore = defineStore('transactions', () => {
@@ -29,6 +68,7 @@ export const useTransactionsStore = defineStore('transactions', () => {
 
   const { confirm } = useConfirm()
   const { run } = useMutations()
+  const toast = useToast()
   // Stores can't use useI18n() (no component instance) — $i18n is the safe
   // accessor. Translate inside action bodies (event time), never at setup,
   // so a locale switch never leaves stale-language toasts.
@@ -55,6 +95,19 @@ export const useTransactionsStore = defineStore('transactions', () => {
     rethrow: true,
   })
 
+  // The success toast is added here rather than via `run`'s `success`, which
+  // can't interpolate — the count is the useful part ("12 transactions added").
+  async function createBatch(input: TransactionBatchInput) {
+    const result = await run({
+      action: () => $fetch('/api/v1/transactions/batch', { method: 'POST', body: input }),
+      refresh: refreshAll,
+      failure: 'save',
+      rethrow: true,
+    })
+    toast.add({ title: $i18n.t('transactions.batch.toasts.saved', { count: result.created }, result.created), color: 'success' })
+    return result
+  }
+
   // No rethrow: delete has no modal to keep open — the toast is the whole story.
   async function deleteTransaction(id: string): Promise<boolean> {
     const result = await run({
@@ -74,13 +127,53 @@ export const useTransactionsStore = defineStore('transactions', () => {
     rethrow: true,
   })
 
+  // The cast pins the typed route: a bare `${string}` segment also matches the
+  // GET-only /api/v1/transfers/routes sibling, which would reject PATCH.
+  const updateTransfer = (transferId: string, input: TransferInput) => run({
+    action: () => $fetch(`/api/v1/transfers/${transferId}` as '/api/v1/transfers/:id', { method: 'PATCH', body: input }),
+    refresh: refreshAll,
+    success: 'transfers.toasts.updated',
+    failure: 'update',
+    rethrow: true,
+  })
+
   // --- Transaction modal (create/edit) ---
-  const { modalOpen, editing, openCreate, openEdit } = useEditorModal<TransactionRow>()
+  const { modalOpen, editing, openCreate, openEdit } = useEditorModal<TransactionRow | TransactionPrefill, TransactionPrefill>()
 
-  // --- Transfer modal ---
+  // --- Batch entry modal ("catch-up mode") ---
+  const batchModalOpen = ref(false)
+  const batchAccount = ref<BatchAccount>()
+  const batchTarget = ref<BatchTarget>()
+
+  function openBatch(account: BatchAccount, target?: BatchTarget) {
+    batchAccount.value = { ...account }
+    batchTarget.value = target ? { ...target } : undefined
+    batchModalOpen.value = true
+  }
+
+  // --- Transfer modal (create/edit) ---
   const transferModalOpen = ref(false)
+  const transferPrefill = ref<TransferPrefill>()
+  // Set = edit mode. A list row can't fill the form on its own (an account
+  // page holds only one leg), so the whole transfer is fetched first.
+  const editingTransfer = ref<TransferDetail>()
 
-  function openTransfer() {
+  function openTransfer(prefill?: TransferPrefill) {
+    transferPrefill.value = prefill ? { ...prefill } : undefined
+    editingTransfer.value = undefined
+    transferModalOpen.value = true
+  }
+
+  // Fetched before opening, so the form is never shown empty; a failed load
+  // toasts and leaves the modal closed.
+  async function openTransferEdit(transferId: string) {
+    const transfer = await run({
+      action: () => $fetch<TransferDetail>(`/api/v1/transfers/${transferId}`),
+      failure: 'transfers.toasts.loadFailed',
+    })
+    if (!transfer) return
+    transferPrefill.value = undefined
+    editingTransfer.value = transfer
     transferModalOpen.value = true
   }
 
@@ -115,13 +208,22 @@ export const useTransactionsStore = defineStore('transactions', () => {
     createTransaction,
     updateTransaction,
     deleteTransaction,
+    createBatch,
     createTransfer,
+    updateTransfer,
     modalOpen,
     editing,
     openCreate,
     openEdit,
+    batchModalOpen,
+    batchAccount,
+    batchTarget,
+    openBatch,
     transferModalOpen,
+    transferPrefill,
+    editingTransfer,
     openTransfer,
+    openTransferEdit,
     confirmDelete,
   }
 })
