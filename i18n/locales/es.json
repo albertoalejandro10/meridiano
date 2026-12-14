@@ -51,7 +51,7 @@
     "transactions": "Transacciones",
     "analytics": "Analíticas",
     "accounts": "Cuentas",
-    "recurring": "Recurrentes",
+    "recurring": "Gastos mensuales",
     "budgets": "Presupuestos",
     "goals": "Metas",
     "planning": "Planificación",
@@ -87,6 +87,12 @@
     "CREDIT_CARD": "Tarjeta de crédito",
     "LOAN": "Préstamo",
     "OTHER_LIABILITY": "Otro pasivo"
+  },
+  "currencies": {
+    "groups": {
+      "fiat": "Monedas",
+      "crypto": "Cripto"
+    }
   },
   "categories": {
     "defaults": {
@@ -249,6 +255,7 @@
   "accounts": {
     "title": "Cuentas",
     "subtitle": "Todo lo que tienes y lo que debes, de un vistazo",
+    "valuedAtSpot": "Cripto valorada a precio de mercado · {when}",
     "assets": "Activos",
     "liabilities": "Pasivos",
     "debts": "Deudas",
@@ -328,7 +335,11 @@
       "adjustPreviewIncome": "Añade un ingreso de {amount} el {date} para que el saldo coincida.",
       "adjustPreviewExpense": "Añade un gasto de {amount} el {date} para que el saldo coincida.",
       "submit": "Guardar punto de control",
-      "submitAdjust": "Guardar y corregir"
+      "submitAdjust": "Guardar y corregir",
+      "reason": "Motivo",
+      "reasonPlaceholder": "Meses de historial sin registrar, intereses del banco…",
+      "reasonHint": "También se usa como descripción del ajuste.",
+      "enterMissing": "Registrar transacciones faltantes"
     },
     "detail": {
       "notFound": "Cuenta no encontrada",
@@ -405,15 +416,41 @@
       "noCategory": "Sin categoría",
       "netAfterFee": "Neto recibido después de comisiones: {amount}",
       "totalWithFee": "Total con comisiones: {amount}"
+    },
+    "batch": {
+      "action": "Agregar varias",
+      "title": "Agregar transacciones",
+      "titleNamed": "Agregar transacciones a {name}",
+      "intro": "Una fila por transacción. Enter pasa a la siguiente fila; ⌘/Ctrl+Enter las guarda todas.",
+      "toggleType": "Cambiar entre gasto e ingreso",
+      "addRow": "Agregar fila",
+      "removeRow": "Quitar fila",
+      "suggested": "{category} · auto",
+      "rowCount": "Sin filas | {count} fila | {count} filas",
+      "projectedBalance": "Saldo después de guardar",
+      "projectedOwed": "Deuda después de guardar",
+      "remainingGap": "Diferencia por explicar",
+      "gapClosed": "Diferencia cerrada: guarda y vuelve a conciliar para confirmarlo.",
+      "tooMany": "Hasta {max} filas por lote: guarda estas y sigue en uno nuevo.",
+      "draftTitle": "{count} fila sin guardar de la vez anterior | {count} filas sin guardar de la vez anterior",
+      "restore": "Restaurar",
+      "discard": "Descartar",
+      "submit": "Agregar transacciones | Agregar {count} transacción | Agregar {count} transacciones",
+      "toasts": {
+        "saved": "Transacción agregada | {count} transacción agregada | {count} transacciones agregadas"
+      }
     }
   },
   "transfers": {
     "toasts": {
       "complete": "Transferencia realizada",
-      "failed": "No se pudo transferir"
+      "failed": "No se pudo transferir",
+      "updated": "Transferencia actualizada",
+      "loadFailed": "No se pudo cargar la transferencia"
     },
     "modal": {
       "title": "Nueva transferencia",
+      "editTitle": "Editar transferencia",
       "from": "Desde",
       "to": "Hacia",
       "source": "Origen",
@@ -723,78 +760,85 @@
     }
   },
   "recurring": {
-    "title": "Pagos recurrentes",
-    "subtitle": "Los recibos que pagas con cierta frecuencia. La app te pregunta si pagaste cada uno — nunca inventa un cargo.",
-    "new": "Nuevo pago recurrente",
-    "tracked": "Pagos en seguimiento",
-    "paused": "En pausa",
+    "title": "Gastos mensuales",
+    "subtitle": "Lo que pagas cada mes. Toca Pagar para registrarlo con el formulario de transacción de siempre — el monto viene de la última vez.",
+    "new": "Nuevo gasto",
+    "prevMonth": "Mes anterior",
+    "nextMonth": "Mes siguiente",
+    "thisMonth": "Este mes",
+    "toPay": "Por pagar",
+    "paid": "Pagados",
+    "pay": "Pagar",
+    "payAgain": "Agregar otro pago",
+    "unlink": "Desvincular pago",
     "pause": "Pausar",
     "resume": "Reanudar",
-    "until": "hasta {date}",
-    "noEstimate": "Sin estimación",
-    "empty": "Todavía no sigues ningún pago recurrente",
-    "emptyHint": "Agrega los recibos que pagas con frecuencia — internet, gimnasio, alquiler — y cada vez que toque, la app te preguntará si lo pagaste y cuánto.",
-    "pendingBanner": "{count} pago recurrente por revisar | {count} pagos recurrentes por revisar",
-    "pendingBannerHint": "Indica si pagaste cada uno y por cuánto.",
-    "bannerAction": "Revisar",
-    "modal": {
-      "newTitle": "Nuevo pago recurrente",
-      "editTitle": "Editar pago recurrente",
-      "description": "No se registra nada automáticamente — te preguntaremos cada vez que toque.",
-      "name": "Nombre",
-      "nameHelp": "Se usa como descripción de la transacción cuando confirmas un pago.",
-      "namePlaceholder": "Internet, Gimnasio, Tenis…",
-      "account": "Cuenta",
-      "cadence": "Se repite",
-      "estimate": "Monto estimado",
-      "estimateHelp": "Opcional. Solo es un punto de partida para la revisión — el monto real lo confirmas cada vez.",
-      "estimatePlaceholder": "Déjalo vacío si varía mucho",
-      "startDate": "Primera fecha",
-      "startDateHelp": "Las demás fechas se cuentan a partir de aquí.",
-      "endDate": "Termina el",
-      "endDateHelp": "Opcional.",
-      "enabled": "Activo",
-      "enabledHelp": "Al pausarlo deja de vencer; se conserva el historial que ya respondiste."
-    },
-    "review": {
-      "title": "¿Pagaste estos?",
-      "description": "Responde lo que recuerdes y deja el resto — los que no respondas siguen en la cola.",
-      "paid": "Lo pagué",
-      "skipped": "No lo pagué",
-      "paidOn": "Pagado el",
-      "lastPaid": "La última vez: {amount}",
-      "amountRequired": "Ingresa el monto que pagaste",
-      "note": "¿Qué pasó?",
-      "noteHelp": "Opcional — para que el hueco tenga sentido dentro de unos meses.",
-      "notePlaceholder": "Lo pagó mi familia, lo cancelé, me lo condonaron…",
-      "markAllPaid": "Marcar todos como pagados",
-      "skipAll": "Marcar todos como no pagados",
-      "action": "Guardar {count} respuesta | Guardar {count} respuestas"
-    },
-    "forecast": {
-      "monthlyTotal": "Estimado al mes",
-      "nextUp": "Próximos",
-      "missingEstimate": "{count} pago aún no tiene estimación | {count} pagos aún no tienen estimación"
+    "pausedCount": "{count} gasto en pausa | {count} gastos en pausa",
+    "archivedAccount": "Cuenta archivada",
+    "noAmount": "Sin monto aún",
+    "lastMonth": "como en {month}",
+    "paidOn": "Pagado el {date}",
+    "payments": "{count} pago | {count} pagos",
+    "paying": "Pagando: {description}",
+    "lastPaidOn": "Último pago {amount} el {date}",
+    "noneThisMonth": "Ningún gasto aplica a este mes.",
+    "empty": "Todavía no tienes gastos mensuales",
+    "emptyHint": "Agrega lo que pagas cada mes — internet, gimnasio, alquiler — y márcalos a medida que los pagas. Los montos pueden cambiar cada mes; el último pago siempre es el punto de partida.",
+    "summary": {
+      "progress": "{paid} de {total} pagados",
+      "allPaid": "Todo pagado",
+      "paid": "Pagado este mes",
+      "remaining": "Falta por pagar (estimado)",
+      "withoutAmount": "{count} gasto no tiene monto para estimar | {count} gastos no tienen monto para estimar"
     },
     "history": {
-      "title": "Respondidos",
-      "undo": "Deshacer"
+      "title": "Historial de precios",
+      "toggle": "Ver historial de precios"
+    },
+    "link": {
+      "action": "Vincular transacción existente",
+      "title": "Vincular una transacción",
+      "description": "Elige las transacciones con las que pagaste «{description}» en {month} — selecciona varias si lo pagaste por partes.",
+      "empty": "No hay transacciones sin vincular en esta moneda alrededor de ese mes.",
+      "noDescription": "Sin descripción",
+      "likely": "Coincidencia probable",
+      "alreadyLinked": "Ya vinculado este mes: {amount} ({count} pago) | Ya vinculado este mes: {amount} ({count} pagos)",
+      "selected": "{count} seleccionada · {amount} | {count} seleccionadas · {amount}",
+      "submit": "Vincular | Vincular {count} | Vincular {count}"
+    },
+    "modal": {
+      "newTitle": "Nuevo gasto mensual",
+      "editTitle": "Editar gasto mensual",
+      "description": "No se registra nada automáticamente — lo pagas desde la lista cada mes.",
+      "name": "Nombre",
+      "nameHelp": "Se usa como descripción de la transacción cuando lo pagas.",
+      "namePlaceholder": "Internet, Gimnasio, Tenis…",
+      "account": "Cuenta",
+      "accountHelp": "Se rellena al pagar — sirve cualquier cuenta en la misma moneda.",
+      "estimate": "Monto estimado",
+      "estimateHelp": "Opcional. Solo se usa hasta el primer pago — después, el último monto pagado es el punto de partida.",
+      "estimatePlaceholder": "Déjalo vacío si varía mucho",
+      "startDate": "Activo desde",
+      "startDateHelp": "Aparece desde este mes. El día se usa al pagar un mes pasado.",
+      "endDate": "Hasta",
+      "endDateHelp": "Opcional.",
+      "enabled": "Activo",
+      "enabledHelp": "Al pausarlo desaparece de la lista; se conserva su historial de pagos."
     },
     "confirmDelete": {
-      "title": "¿Eliminar el pago recurrente?",
-      "message": "«{description}» dejará de vencer. Se conservan las transacciones que ya creó."
+      "title": "¿Eliminar el gasto mensual?",
+      "message": "«{description}» saldrá de la lista. Sus pagos se conservan como transacciones normales."
     },
-    "confirmUndo": {
-      "title": "¿Deshacer esta respuesta?",
-      "message": "«{description}» volverá a quedar pendiente de revisión.",
-      "messagePaid": "Se eliminará la transacción creada para «{description}» y volverá a quedar pendiente de revisión."
+    "confirmUnlink": {
+      "title": "¿Desvincular este pago?",
+      "message": "La transacción se conserva, pero ya no contará como pago de «{description}»."
     },
     "toasts": {
-      "created": "Pago recurrente creado",
-      "updated": "Pago recurrente actualizado",
-      "deleted": "Pago recurrente eliminado",
-      "confirmed": "{created} pagados · {skipped} omitidos",
-      "undone": "Respuesta deshecha"
+      "created": "Gasto creado",
+      "updated": "Gasto actualizado",
+      "deleted": "Gasto eliminado",
+      "linked": "Pago vinculado | {count} pagos vinculados",
+      "unlinked": "Pago desvinculado"
     }
   },
   "shoppingLists": {
@@ -880,7 +924,6 @@
     "prevMonth": "Mes anterior",
     "nextMonth": "Mes siguiente",
     "currentMonth": "Hoy",
-    "uncategorized": "Sin categoría",
     "toggleDone": "Marcar como completada",
     "taskActions": "Acciones de la tarea",
     "carriedFrom": "de {month}",
@@ -891,6 +934,56 @@
       "MEDIUM": "Media",
       "LOW": "Baja"
     },
+    "projects": {
+      "title": "Proyectos",
+      "description": "El nivel superior de tus tareas: Trabajo, Vida, un proyecto aparte. Cada tarea vive en uno; las categorías son los temas de dentro.",
+      "manageButton": "Proyectos",
+      "new": "Nuevo proyecto",
+      "empty": "Aún no hay proyectos: crea uno como Trabajo o Vida para separar esas tareas.",
+      "namePlaceholder": "ej. Trabajo",
+      "categoryCount": "{count} categoría | {count} categorías",
+      "lastOne": "No puedes eliminar tu último proyecto: sus tareas se quedarían sin sitio.",
+      "firstRun": {
+        "title": "Empieza con un proyecto",
+        "description": "Los proyectos mantienen separadas las distintas partes de tu vida: Trabajo, Vida, un proyecto aparte. Las tareas y las categorías viven dentro de uno."
+      },
+      "confirmDelete": {
+        "title": "Eliminar proyecto",
+        "message": "\"{name}\" todavía contiene cosas. Elige a dónde deben ir: no se elimina nada junto con el proyecto.",
+        "empty": "¿Eliminar \"{name}\"? Está vacío, así que no cambia nada más.",
+        "categories": "{count} categoría | {count} categorías",
+        "longTasks": "{count} tarea a largo plazo | {count} tareas a largo plazo",
+        "moveTo": "Mover todo a",
+        "action": "Mover y eliminar"
+      },
+      "toasts": {
+        "created": "Proyecto creado",
+        "updated": "Proyecto actualizado",
+        "deleted": "Proyecto eliminado"
+      }
+    },
+    "filters": {
+      "searchPlaceholder": "Buscar tareas…",
+      "hideCompleted": "Ocultar completadas",
+      "clear": "Limpiar filtros",
+      "noMatches": "Ninguna tarea coincide con estos filtros."
+    },
+    "convert": {
+      "toLong": "Convertir en tarea a largo plazo",
+      "toMonthly": "Convertir en tarea de {month}",
+      "confirmToLong": {
+        "title": "Convertir en tarea a largo plazo",
+        "message": "\"{title}\" está vinculada a una tarea a largo plazo como siguiente acción. Convertirla en una a largo plazo eliminará ese vínculo."
+      },
+      "confirmToMonthly": {
+        "title": "Convertir en tarea del mes",
+        "message": "{count} tarea del mes está vinculada a esta y se desvinculará. Se quedará donde está. | {count} tareas del mes están vinculadas a esta y se desvincularán. Se quedarán donde están."
+      },
+      "toasts": {
+        "toLong": "Ahora es una tarea a largo plazo",
+        "toMonthly": "Ahora es una tarea del mes"
+      }
+    },
     "modal": {
       "newTitle": "Nueva tarea",
       "editTitle": "Editar tarea",
@@ -900,6 +993,8 @@
       "priority": "Prioridad",
       "dueDate": "Fecha límite",
       "category": "Categoría",
+      "project": "Proyecto",
+      "manageProjects": "Gestionar proyectos",
       "noCategory": "Sin categoría",
       "manageCategories": "Gestionar categorías",
       "longTask": "Tarea a largo plazo",
@@ -912,6 +1007,7 @@
       "new": "Nueva categoría",
       "empty": "Aún no hay categorías: crea temas como Casa, Salud o Finanzas.",
       "namePlaceholder": "p. ej. Casa",
+      "projectHelp": "Mover una categoría a otro proyecto mueve sus tareas con ella.",
       "icon": "Icono",
       "color": "Color",
       "confirmDelete": {
@@ -944,7 +1040,8 @@
         "newTitle": "Nueva tarea a largo plazo",
         "editTitle": "Editar tarea a largo plazo",
         "titlePlaceholder": "p. ej. Aprender inglés",
-        "targetDate": "Fecha objetivo"
+        "targetMonth": "Mes objetivo",
+        "targetMonthHelp": "Un horizonte aproximado, no una fecha límite: termina cuando tú lo digas."
       },
       "confirmDelete": {
         "title": "Eliminar tarea a largo plazo",
@@ -1205,12 +1302,13 @@
           "goalAccounts": "Cuentas vinculadas a metas",
           "budgets": "Presupuestos",
           "budgetIncomes": "Ingresos de presupuesto",
-          "recurringTransactions": "Pagos recurrentes",
-          "recurringOccurrences": "Respuestas de pagos recurrentes",
+          "recurringTransactions": "Gastos mensuales",
           "transactionRules": "Reglas de categorización",
           "accountReconciliations": "Conciliaciones",
           "shoppingLists": "Listas de compra",
           "shoppingListItems": "Artículos de listas de compra",
+          "taskProjectsAdded": "Proyectos añadidos",
+          "taskProjectsMatched": "Proyectos coincidentes",
           "taskCategoriesAdded": "Categorías de tareas añadidas",
           "taskCategoriesMatched": "Categorías de tareas enlazadas con las existentes",
           "longTasks": "Tareas de largo plazo",

@@ -27,13 +27,13 @@ export interface BackupExport {
   budgetIncomes: (typeof schema.budgetIncomes.$inferSelect)[]
   shoppingLists: (typeof schema.shoppingLists.$inferSelect)[]
   shoppingListItems: (typeof schema.shoppingListItems.$inferSelect)[]
+  taskProjects: (typeof schema.taskProjects.$inferSelect)[]
   taskCategories: (typeof schema.taskCategories.$inferSelect)[]
   longTasks: (typeof schema.longTasks.$inferSelect)[]
   tasks: (typeof schema.tasks.$inferSelect)[]
   notes: (typeof schema.notes.$inferSelect)[]
   transactionRules: (typeof schema.transactionRules.$inferSelect)[]
   recurringTransactions: (typeof schema.recurringTransactions.$inferSelect)[]
-  recurringOccurrences: (typeof schema.recurringOccurrences.$inferSelect)[]
   accountReconciliations: (typeof schema.accountReconciliations.$inferSelect)[]
 }
 
@@ -53,13 +53,13 @@ export async function exportUserData(userId: string): Promise<BackupExport> {
     budgets,
     budgetIncomes,
     shoppingLists,
+    taskProjects,
     taskCategories,
     longTasks,
     tasks,
     notes,
     transactionRules,
     recurringTransactions,
-    recurringOccurrences,
     accountReconciliations,
   ] = await Promise.all([
     db.query.users.findFirst({ where: (u, { eq }) => eq(u.id, userId) }),
@@ -70,13 +70,13 @@ export async function exportUserData(userId: string): Promise<BackupExport> {
     db.query.budgets.findMany({ where: (b, { eq }) => eq(b.userId, userId) }),
     db.query.budgetIncomes.findMany({ where: (i, { eq }) => eq(i.userId, userId) }),
     db.query.shoppingLists.findMany({ where: (l, { eq }) => eq(l.userId, userId) }),
+    db.query.taskProjects.findMany({ where: (p, { eq }) => eq(p.userId, userId) }),
     db.query.taskCategories.findMany({ where: (c, { eq }) => eq(c.userId, userId) }),
     db.query.longTasks.findMany({ where: (t, { eq }) => eq(t.userId, userId) }),
     db.query.tasks.findMany({ where: (t, { eq }) => eq(t.userId, userId) }),
     db.query.notes.findMany({ where: (n, { eq }) => eq(n.userId, userId) }),
     db.query.transactionRules.findMany({ where: (r, { eq }) => eq(r.userId, userId) }),
     db.query.recurringTransactions.findMany({ where: (r, { eq }) => eq(r.userId, userId) }),
-    db.query.recurringOccurrences.findMany({ where: (o, { eq }) => eq(o.userId, userId) }),
     db.query.accountReconciliations.findMany({ where: (r, { eq }) => eq(r.userId, userId) }),
   ])
 
@@ -111,13 +111,13 @@ export async function exportUserData(userId: string): Promise<BackupExport> {
     budgetIncomes,
     shoppingLists,
     shoppingListItems,
+    taskProjects,
     taskCategories,
     longTasks,
     tasks,
     notes,
     transactionRules,
     recurringTransactions,
-    recurringOccurrences,
     accountReconciliations,
   }
 }
@@ -135,6 +135,8 @@ export interface BackupImportResult {
   budgetIncomes: number
   shoppingLists: number
   shoppingListItems: number
+  taskProjectsAdded: number
+  taskProjectsMatched: number
   taskCategoriesAdded: number
   taskCategoriesMatched: number
   longTasks: number
@@ -142,7 +144,6 @@ export interface BackupImportResult {
   notes: number
   transactionRules: number
   recurringTransactions: number
-  recurringOccurrences: number
   accountReconciliations: number
 }
 
@@ -217,17 +218,18 @@ function mergeCategories(
   return { idMap, toInsert, added: toInsert.length, matched: rows.length - toInsert.length }
 }
 
-// Task categories aren't pre-seeded, but do carry a (userId, name) unique
-// constraint — dedupe the same way so a repeat import of the same backup
-// doesn't 409 on the second run.
-function mergeTaskCategories(
-  existing: (typeof schema.taskCategories.$inferSelect)[],
-  rows: BackupImportInput['taskCategories'],
+// Task projects aren't pre-seeded, but do carry a (userId, name) unique
+// constraint — dedupe by name so a repeat import of the same backup doesn't 409
+// on the second run. A project matched by name keeps whatever it already had;
+// merge-only never overwrites.
+function mergeTaskProjects(
+  existing: (typeof schema.taskProjects.$inferSelect)[],
+  rows: BackupImportInput['taskProjects'],
   userId: string,
-): MergeByKeyResult<typeof schema.taskCategories.$inferInsert> {
-  const byName = new Map(existing.map(c => [c.name, c.id]))
+): MergeByKeyResult<typeof schema.taskProjects.$inferInsert> {
+  const byName = new Map(existing.map(p => [p.name, p.id]))
   const idMap = new Map<string, string>()
-  const toInsert: (typeof schema.taskCategories.$inferInsert)[] = []
+  const toInsert: (typeof schema.taskProjects.$inferInsert)[] = []
 
   for (const row of rows) {
     const existingId = byName.get(row.name)
@@ -244,16 +246,81 @@ function mergeTaskCategories(
   return { idMap, toInsert, added: toInsert.length, matched: rows.length - toInsert.length }
 }
 
+// Same dedupe for task categories, which additionally live inside a project —
+// remapped through the ids mergeTaskProjects just assigned, falling back to
+// `fallbackProjectId` for rows exported before projects were required.
+function mergeTaskCategories(
+  existing: (typeof schema.taskCategories.$inferSelect)[],
+  rows: BackupImportInput['taskCategories'],
+  userId: string,
+  projectIds: Map<string, string>,
+  fallbackProjectId: string,
+): MergeByKeyResult<typeof schema.taskCategories.$inferInsert> {
+  const byName = new Map(existing.map(c => [c.name, c.id]))
+  const idMap = new Map<string, string>()
+  const toInsert: (typeof schema.taskCategories.$inferInsert)[] = []
+
+  for (const row of rows) {
+    const existingId = byName.get(row.name)
+    if (existingId) {
+      idMap.set(row.id, existingId)
+      continue
+    }
+    const id = crypto.randomUUID()
+    idMap.set(row.id, id)
+    const projectId = (row.projectId ? projectIds.get(row.projectId) : null) ?? fallbackProjectId
+    toInsert.push({ id, userId, projectId, name: row.name, icon: row.icon ?? null, color: row.color ?? null, createdAt: row.createdAt, updatedAt: row.updatedAt })
+    byName.set(row.name, id)
+  }
+
+  return { idMap, toInsert, added: toInsert.length, matched: rows.length - toInsert.length }
+}
+
 export async function importUserData(userId: string, payload: BackupImportInput): Promise<BackupImportResult> {
-  const [existingCategories, existingTaskCategories, currentUser] = await Promise.all([
+  const [existingCategories, existingTaskProjects, existingTaskCategories, currentUser] = await Promise.all([
     db.query.categories.findMany({ where: (c, { eq }) => eq(c.userId, userId) }),
+    db.query.taskProjects.findMany({
+      where: (p, { eq }) => eq(p.userId, userId),
+      orderBy: (p, { asc }) => [asc(p.createdAt)],
+    }),
     db.query.taskCategories.findMany({ where: (c, { eq }) => eq(c.userId, userId) }),
     db.query.users.findFirst({ where: (u, { eq }) => eq(u.id, userId) }),
   ])
   if (!currentUser) throw createError({ statusCode: 404, statusMessage: 'User not found' })
 
   const categoryMerge = mergeCategories(existingCategories, payload.categories, userId)
-  const taskCategoryMerge = mergeTaskCategories(existingTaskCategories, payload.taskCategories, userId)
+
+  // Projects first: categories, tasks and long tasks all remap through their
+  // ids. `taskAreas` is what the same table was called before the rename, so a
+  // file carrying either key imports.
+  const taskProjectMerge = mergeTaskProjects(
+    existingTaskProjects,
+    payload.taskProjects.length ? payload.taskProjects : payload.taskAreas,
+    userId,
+  )
+
+  // Rows exported before projects existed carry none, and project_id is NOT
+  // NULL — everything unfiled lands in one fallback: the user's oldest project,
+  // else the first the file brings, else a "Personal" one minted here.
+  const knownFallback = existingTaskProjects[0]?.id ?? taskProjectMerge.toInsert[0]?.id
+  const fallbackProjectId = knownFallback ?? crypto.randomUUID()
+  if (!knownFallback) {
+    taskProjectMerge.toInsert.push({ id: fallbackProjectId, userId, name: 'Personal', icon: 'i-lucide-folder', color: 'sky' })
+  }
+
+  const taskCategoryMerge = mergeTaskCategories(existingTaskCategories, payload.taskCategories, userId, taskProjectMerge.idMap, fallbackProjectId)
+
+  // A categorized task belongs to its category's project (the invariant
+  // resolveTaskProject enforces), so that's what wins below — the row's own
+  // project is only consulted when it has no category.
+  const projectByCategory = new Map<string, string>([
+    ...existingTaskCategories.map(c => [c.id, c.projectId] as const),
+    ...taskCategoryMerge.toInsert.map(c => [c.id!, c.projectId] as const),
+  ])
+  const resolveProject = (categoryId: string | null, projectId: string | null | undefined) =>
+    (categoryId ? projectByCategory.get(categoryId) : null)
+    ?? (projectId ? taskProjectMerge.idMap.get(projectId) : null)
+    ?? fallbackProjectId
 
   try {
     return await db.transaction(async (tx) => {
@@ -271,23 +338,27 @@ export async function importUserData(userId: string, payload: BackupImportInput)
         await insertChunked(rows, chunk => tx.insert(schema.accounts).values(chunk))
       }
 
+      await insertChunked(taskProjectMerge.toInsert, chunk => tx.insert(schema.taskProjects).values(chunk))
+
       await insertChunked(taskCategoryMerge.toInsert, chunk => tx.insert(schema.taskCategories).values(chunk))
       const taskCategoryIds = taskCategoryMerge.idMap
 
-      // Long tasks (needs taskCategoryIds).
+      // Long tasks (needs the project/category maps).
       const longTaskIds = new Map<string, string>()
       if (payload.longTasks.length) {
         const rows = payload.longTasks.map((t) => {
           const id = crypto.randomUUID()
           longTaskIds.set(t.id, id)
+          const categoryId = t.categoryId ? (taskCategoryIds.get(t.categoryId) ?? null) : null
           return {
             id,
             userId,
-            categoryId: t.categoryId ? (taskCategoryIds.get(t.categoryId) ?? null) : null,
+            projectId: resolveProject(categoryId, t.projectId),
+            categoryId,
             title: t.title,
             notes: t.notes ?? null,
             priority: t.priority,
-            targetDate: t.targetDate ?? null,
+            targetMonth: t.targetMonth ?? null,
             done: t.done,
             completedAt: t.completedAt ?? null,
             createdAt: t.createdAt,
@@ -324,7 +395,6 @@ export async function importUserData(userId: string, payload: BackupImportInput)
             type: r.type,
             amount: r.amount ?? null,
             description: r.description,
-            cadence: r.cadence,
             startDate: r.startDate,
             endDate: r.endDate ?? null,
             enabled: r.enabled,
@@ -402,25 +472,29 @@ export async function importUserData(userId: string, payload: BackupImportInput)
         shoppingListItemsInserted = rows.length
       }
 
-      // Tasks (needs taskCategoryIds, longTaskIds).
+      // Tasks (needs the project/category maps and longTaskIds).
       let tasksInserted = 0
       {
-        const rows = payload.tasks.map(t => ({
-          id: crypto.randomUUID(),
-          userId,
-          categoryId: t.categoryId ? (taskCategoryIds.get(t.categoryId) ?? null) : null,
-          longTaskId: t.longTaskId ? (longTaskIds.get(t.longTaskId) ?? null) : null,
-          title: t.title,
-          notes: t.notes ?? null,
-          priority: t.priority,
-          month: t.month,
-          dueDate: t.dueDate ?? null,
-          done: t.done,
-          completedAt: t.completedAt ?? null,
-          carriedFromMonth: t.carriedFromMonth ?? null,
-          createdAt: t.createdAt,
-          updatedAt: t.updatedAt,
-        }))
+        const rows = payload.tasks.map((t) => {
+          const categoryId = t.categoryId ? (taskCategoryIds.get(t.categoryId) ?? null) : null
+          return {
+            id: crypto.randomUUID(),
+            userId,
+            projectId: resolveProject(categoryId, t.projectId),
+            categoryId,
+            longTaskId: t.longTaskId ? (longTaskIds.get(t.longTaskId) ?? null) : null,
+            title: t.title,
+            notes: t.notes ?? null,
+            priority: t.priority,
+            month: t.month,
+            dueDate: t.dueDate ?? null,
+            done: t.done,
+            completedAt: t.completedAt ?? null,
+            carriedFromMonth: t.carriedFromMonth ?? null,
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+          }
+        })
         await insertChunked(rows, chunk => tx.insert(schema.tasks).values(chunk))
         tasksInserted = rows.length
       }
@@ -484,31 +558,12 @@ export async function importUserData(userId: string, payload: BackupImportInput)
         await insertChunked(rows, chunk => tx.insert(schema.transactions).values(chunk))
       }
 
-      // Recurring occurrences (needs recurringIds, transactionIds).
-      let recurringOccurrencesInserted = 0
-      {
-        const rows = payload.recurringOccurrences
-          .filter(o => recurringIds.has(o.recurringId))
-          .map(o => ({
-            id: crypto.randomUUID(),
-            userId,
-            recurringId: recurringIds.get(o.recurringId)!,
-            dueDate: o.dueDate,
-            status: o.status,
-            transactionId: o.transactionId ? (transactionIds.get(o.transactionId) ?? null) : null,
-            note: o.note ?? null,
-            createdAt: o.createdAt,
-          }))
-        await insertChunked(rows, chunk => tx.insert(schema.recurringOccurrences).values(chunk))
-        recurringOccurrencesInserted = rows.length
-      }
-
       // Account reconciliations (needs accountIds).
       let accountReconciliationsInserted = 0
       {
         const rows = payload.accountReconciliations
           .filter(r => accountIds.has(r.accountId))
-          .map(r => ({ id: crypto.randomUUID(), userId, accountId: accountIds.get(r.accountId)!, statedBalance: r.statedBalance, date: r.date, createdAt: r.createdAt }))
+          .map(r => ({ id: crypto.randomUUID(), userId, accountId: accountIds.get(r.accountId)!, statedBalance: r.statedBalance, date: r.date, note: r.note ?? null, createdAt: r.createdAt }))
         await insertChunked(rows, chunk => tx.insert(schema.accountReconciliations).values(chunk))
         accountReconciliationsInserted = rows.length
       }
@@ -541,6 +596,8 @@ export async function importUserData(userId: string, payload: BackupImportInput)
         budgetIncomes: budgetIncomesInserted,
         shoppingLists: shoppingListIds.size,
         shoppingListItems: shoppingListItemsInserted,
+        taskProjectsAdded: taskProjectMerge.added,
+        taskProjectsMatched: taskProjectMerge.matched,
         taskCategoriesAdded: taskCategoryMerge.added,
         taskCategoriesMatched: taskCategoryMerge.matched,
         longTasks: longTaskIds.size,
@@ -548,7 +605,6 @@ export async function importUserData(userId: string, payload: BackupImportInput)
         notes: notesInserted,
         transactionRules: transactionRulesInserted,
         recurringTransactions: recurringIds.size,
-        recurringOccurrences: recurringOccurrencesInserted,
         accountReconciliations: accountReconciliationsInserted,
       }
     })
