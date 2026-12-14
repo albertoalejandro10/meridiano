@@ -6,9 +6,10 @@ const { t } = useI18n()
 
 const tasksStore = useTasksStore()
 // `editing` doubles as the mode switch: set → edit that task, unset → create.
-const { modalOpen: open, editing: task, viewMonth } = storeToRefs(tasksStore)
+const { modalOpen: open, editing: task, viewMonth, activeProject } = storeToRefs(tasksStore)
 const { createTask, updateTask } = tasksStore
 
+const { data: projects } = useTaskProjects()
 const { data: categories } = useTaskCategories()
 const { data: longTasks } = useLongTasks()
 
@@ -16,6 +17,7 @@ const state = reactive({
   title: '',
   notes: '',
   priority: 'MEDIUM' as TaskInput['priority'],
+  projectId: '',
   categoryId: null as string | null,
   longTaskId: null as string | null,
   month: viewMonth.value,
@@ -27,10 +29,30 @@ const priorityItems = computed(() =>
   taskPriorities.map(p => ({ label: t(taskPriorityMeta[p].labelKey), value: p })),
 )
 
+const categoryById = computed(() => new Map((categories.value ?? []).map(c => [c.id, c])))
+
+const projectItems = computed(() =>
+  (projects.value ?? []).map(p => ({ label: p.name, value: p.id, icon: p.icon ?? undefined })),
+)
+
+// Scoped to the chosen project, and complete: every category lives in exactly
+// one project, so this list can't come up empty the way it did when a category
+// could belong to none. Uncategorized stays on offer — it files the task at the
+// root of the project rather than under a topic.
 const categoryItems = computed(() => [
-  { label: t('tasks.modal.noCategory'), value: null },
-  ...(categories.value ?? []).map(c => ({ label: c.name, value: c.id, icon: c.icon ?? undefined })),
+  { label: t('tasks.modal.noCategory'), value: null as string | null },
+  ...(categories.value ?? [])
+    .filter(c => c.projectId === state.projectId)
+    .map(c => ({ label: c.name, value: c.id as string | null, icon: c.icon ?? undefined })),
 ])
+
+// Changing the project drops a category that belongs to another one — the
+// server would otherwise file the task straight back under the category's
+// project (resolveTaskProject), undoing the move.
+watch(() => state.projectId, (projectId) => {
+  const category = state.categoryId ? categoryById.value.get(state.categoryId) : undefined
+  if (category && category.projectId !== projectId) state.categoryId = null
+})
 
 // Link targets: pending long tasks, plus the currently linked one even when
 // it's already done (so editing an old task doesn't silently drop the link).
@@ -49,6 +71,9 @@ const { saving, submit } = useModalForm(open, () => {
   state.title = task.value?.title ?? ''
   state.notes = task.value?.notes ?? ''
   state.priority = (task.value?.priority as TaskInput['priority']) ?? 'MEDIUM'
+  // New tasks land in the project you're looking at — the page hides the New
+  // button until there is one, so the fallback is only for a stale tab.
+  state.projectId = task.value?.projectId ?? activeProject.value ?? (projects.value?.[0]?.id ?? '')
   state.categoryId = task.value?.categoryId ?? null
   state.longTaskId = task.value?.longTaskId ?? null
   state.month = task.value?.month ?? viewMonth.value
@@ -61,6 +86,7 @@ const onSubmit = () => submit(() => {
     title: state.title,
     notes: state.notes.trim() ? state.notes : null,
     priority: state.priority,
+    projectId: state.projectId,
     categoryId: state.categoryId,
     longTaskId: state.longTaskId,
     month: state.month,
@@ -91,6 +117,19 @@ const onSubmit = () => submit(() => {
             <UInput v-model="state.dueDate" type="date" :min="dueMin" :max="dueMax" class="w-full" />
           </UFormField>
         </div>
+
+        <UFormField :label="$t('tasks.modal.project')" name="projectId" required>
+          <USelectMenu v-model="state.projectId" :items="projectItems" value-key="value" class="w-full" />
+          <template #help>
+            <UButton
+              :label="$t('tasks.modal.manageProjects')"
+              variant="link"
+              size="xs"
+              :padded="false"
+              @click="tasksStore.projectsOpen = true"
+            />
+          </template>
+        </UFormField>
 
         <UFormField :label="$t('tasks.modal.category')" name="categoryId">
           <USelectMenu v-model="state.categoryId" :items="categoryItems" value-key="value" class="w-full" :placeholder="$t('tasks.modal.noCategory')" />

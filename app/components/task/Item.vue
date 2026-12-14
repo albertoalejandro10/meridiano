@@ -33,6 +33,13 @@ const menuItems = computed<DropdownMenuItem[][]>(() => [
       onSelect: () => tasksStore.moveToMonth(props.task, -1),
     },
   ],
+  [
+    {
+      label: t('tasks.convert.toLong'),
+      icon: 'i-lucide-flag',
+      onSelect: () => tasksStore.convertToLongTask(props.task),
+    },
+  ],
   [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error', onSelect: () => tasksStore.confirmDelete(props.task) }],
 ])
 </script>

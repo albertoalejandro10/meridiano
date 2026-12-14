@@ -5,12 +5,17 @@ export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   const body = await readValidatedBody(event, longTaskSchema.parse)
 
+  // Also the ownership check for categoryId/projectId (the FKs don't scope by user).
+  const projectId = await resolveTaskProject(userId, body.categoryId ?? null, body.projectId)
+
   const [longTask] = await db
     .insert(schema.longTasks)
     .values({
       ...body,
       userId,
-      targetDate: body.targetDate ? toDateStr(body.targetDate) : null,
+      projectId,
+      // Already a 'yyyy-MM' string — no date conversion, and no month bound.
+      targetMonth: body.targetMonth ?? null,
       completedAt: body.done ? new Date() : null,
     })
     .returning()

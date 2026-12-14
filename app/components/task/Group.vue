@@ -1,11 +1,10 @@
 <script setup lang="ts">
 const props = defineProps<{
-  /** null = the trailing "Uncategorized" pseudo-group */
-  category: TaskCategoryView | null
+  category: TaskCategoryView
   tasks: TaskView[]
 }>()
 
-const accent = computed(() => goalAccent(props.category?.color))
+const accent = computed(() => goalAccent(props.category.color))
 const doneCount = computed(() => props.tasks.filter(t => t.done).length)
 </script>
 
@@ -13,15 +12,11 @@ const doneCount = computed(() => props.tasks.filter(t => t.done).length)
   <UCollapsible :default-open="true" :ui="{ content: 'pt-1' }">
     <template #default="{ open }">
       <button type="button" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated/50">
-        <span class="flex size-6 items-center justify-center rounded-md" :class="category ? accent.soft : 'bg-elevated'">
-          <UIcon
-            :name="category?.icon ?? 'i-lucide-inbox'"
-            class="size-3.5"
-            :class="category ? accent.text : 'text-muted'"
-          />
+        <span class="flex size-6 items-center justify-center rounded-md" :class="accent.soft">
+          <UIcon :name="category.icon ?? 'i-lucide-folder'" class="size-3.5" :class="accent.text" />
         </span>
         <span class="text-sm font-medium">
-          {{ category?.name ?? $t('tasks.uncategorized') }}
+          {{ category.name }}
         </span>
         <span class="text-xs tabular-nums text-muted">{{ doneCount }}/{{ tasks.length }}</span>
         <UIcon
