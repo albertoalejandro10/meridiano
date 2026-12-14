@@ -3,7 +3,7 @@ import type { UIMessage } from 'ai'
 import { db, schema } from '@nuxthub/db'
 import { convertToModelMessages, generateId, stepCountIs, streamText } from 'ai'
 import { eq } from 'drizzle-orm'
-import { aiChatSendMessageSchema, type ChatModel } from '~~/shared/schemas'
+import { aiChatSendMessageSchema, resolveChatModel } from '~~/shared/schemas'
 
 // A whole turn including up to 5 tool round-trips — generous, but bounded,
 // where before nothing in the streaming path had a ceiling at all.
@@ -97,7 +97,8 @@ export default defineEventHandler(async (event) => {
   // A retry is a second call to the model, so it costs the same as any turn.
   await recordAiGeneration(userId, 'chat')
 
-  const model = getChatModel(config.opencodeApiKey, conversation.model as ChatModel)
+  // Older conversations were started on models since dropped from the picker.
+  const model = getChatModel(config.opencodeApiKey, resolveChatModel(conversation.model))
   const tools = buildChatTools(userId)
 
   const result = streamText({
@@ -106,6 +107,7 @@ export default defineEventHandler(async (event) => {
     messages: await convertToModelMessages(allMessages, { tools }),
     tools,
     stopWhen: stepCountIs(5),
+    headers: { [OPENCODE_SESSION_HEADER]: conversationId },
     // Up to 5 tool round-trips deep, so more headroom than the one-shot
     // generators get.
     abortSignal: AbortSignal.any([
@@ -120,13 +122,17 @@ export default defineEventHandler(async (event) => {
 
   return result.toUIMessageStreamResponse({
     originalMessages: allMessages,
-    onFinish: async ({ responseMessage }) => {
+    onFinish: async ({ responseMessage, isAborted }) => {
       // A failed turn is usually cut off mid-thought — often nothing but a
       // tool call and no reply at all. Storing that would leave a dead stub in
       // the history the model has to reason around, and would make the "Try
       // again" button pile a second answer on top of the first. The user's
       // question stays; only the broken reply is dropped.
-      if (failed) return
+      //
+      // An aborted turn (the timeout, stop, a dropped connection) is the same
+      // kind of stub, but it never reaches onError: the SDK ends the stream
+      // with an `abort` chunk instead, so `failed` alone would let it through.
+      if (failed || isAborted) return
       // Only the reply is left to store. Guarded because a throw inside a
       // stream finalizer is otherwise entirely silent — the client would show
       // a complete answer that was never saved.
