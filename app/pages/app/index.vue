@@ -2,14 +2,16 @@
 definePageMeta({ layout: 'dashboard' })
 
 const { t } = useI18n()
-const { formatMoney, formatMoneyByCurrency, formatFullDate } = useLocaleFormat()
+const { formatMoney, formatMoneyByCurrency, formatFullDate, formatRelativeTime } = useLocaleFormat()
 const { categoryLabel } = useCategoryLabel()
 
 useSeoMeta({ title: () => t('dashboard.title') })
 
 const accountsStore = useAccountsStore()
 const transactionsStore = useTransactionsStore()
-const { accounts } = storeToRefs(accountsStore)
+// Crypto balances arrive already converted to USD, so every per-currency
+// computed below groups and sums as it always has. Fiat is untouched.
+const { accounts, pricedAt, toUsd } = useValuedAccounts()
 const { data: txData } = storeToRefs(transactionsStore)
 const { firstName } = storeToRefs(useSessionStore())
 
@@ -58,21 +60,8 @@ const sidePanelGroups = computed(() =>
 
 // Amounts in different currencies are never summed — the hero number and chart
 // are scoped to one currency at a time (defaulting to the most-used one).
-const presentCurrencies = computed(() => {
-  const counts = new Map<string, number>()
-  for (const a of accounts.value) {
-    if (!a.archived) counts.set(a.currency, (counts.get(a.currency) ?? 0) + 1)
-  }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-})
-const currencyOverride = ref<string>()
-const currency = computed({
-  get: () => (currencyOverride.value && presentCurrencies.value.includes(currencyOverride.value)
-    ? currencyOverride.value
-    : presentCurrencies.value[0] ?? 'USD'),
-  set: (value: string) => { currencyOverride.value = value },
-})
-const currencyItems = computed(() => presentCurrencies.value.map(c => ({ label: c, value: c })))
+// `accounts` is already valued, so crypto feeds the USD tab.
+const { currencies: presentCurrencies, currency, items: currencyItems } = useCurrencyTabs(accounts)
 
 // Net worth (per currency) = assets − liabilities; liability balances are
 // positive amounts owed.
@@ -114,12 +103,25 @@ const allocationRows = computed(() =>
 function buildSeries(currentValue: number, opts: { accountId?: string, currency?: string, liability?: boolean } = {}) {
   const direction = opts.liability ? -1 : 1
   const txs = txData.value.items
-    .filter(t => (!opts.accountId || t.accountId === opts.accountId)
-      && (!opts.currency || t.currency === opts.currency))
-    .map(t => ({
-      date: parseDate(t.date),
-      signed: (t.type === 'INCOME' ? 1 : -1) * direction * Number(t.amount),
-    }))
+    .flatMap((t) => {
+      if (opts.accountId && t.accountId !== opts.accountId) return []
+      let amount = Number(t.amount)
+      if (opts.currency) {
+        // A crypto leg is converted at today's spot, the same price that valued
+        // the starting point — so the line is a constant-price series: it tracks
+        // money moved in and out, not what the coin did. Currencies with no rate
+        // (VES, EUR, an unpriced coin) drop out, as they always have.
+        const converted = opts.currency === 'USD'
+          ? toUsd(amount, t.currency)
+          : (t.currency === opts.currency ? amount : null)
+        if (converted === null) return []
+        amount = converted
+      }
+      return [{
+        date: parseDate(t.date),
+        signed: (t.type === 'INCOME' ? 1 : -1) * direction * amount,
+      }]
+    })
     .sort((a, b) => b.date.getTime() - a.date.getTime())
 
   const days = lastNDays(30)
@@ -140,8 +142,10 @@ function buildSeries(currentValue: number, opts: { accountId?: string, currency?
 
 const netWorthSeries = computed(() => buildSeries(netWorth.value, { currency: currency.value }))
 
-function accountSeries(account: { id: string, balance: number, type: string }) {
-  return buildSeries(account.balance, {
+// Scoped to one account, so it stays in that account's OWN currency: the
+// transactions it walks back are native, and so is the value it starts from.
+function accountSeries(account: { id: string, nativeBalance: number, type: string }) {
+  return buildSeries(account.nativeBalance, {
     accountId: account.id,
     liability: accountGroup(account.type) === 'liability',
   })
@@ -232,6 +236,10 @@ const breadcrumbItems = useBreadcrumbs()
                       <div class="flex items-center gap-1 shrink-0">
                         <span class="text-sm font-medium" :class="group.liability || account.balance < 0 ? 'text-error' : ''">
                           {{ formatMoney(account.balance, account.currency) }}
+                          <!-- A converted balance still shows what you hold. -->
+                          <span v-if="account.valued" class="font-normal text-muted">
+                            · {{ formatMoney(account.nativeBalance, account.nativeCurrency) }}
+                          </span>
                         </span>
                         <UButton
                           v-if="isFixedValueAsset(account.type)"
@@ -240,7 +248,7 @@ const breadcrumbItems = useBreadcrumbs()
                           variant="ghost"
                           size="xs"
                           :aria-label="$t('accounts.sellNamed', { name: account.name })"
-                          @click="accountsStore.openSell(account)"
+                          @click="accountsStore.openSell(account.source)"
                         />
                         <UButton
                           icon="i-lucide-trash-2"
@@ -248,7 +256,7 @@ const breadcrumbItems = useBreadcrumbs()
                           variant="ghost"
                           size="xs"
                           :aria-label="$t('accounts.deleteNamed', { name: account.name })"
-                          @click="accountsStore.confirmDelete(account)"
+                          @click="accountsStore.confirmDelete(account.source)"
                         />
                       </div>
                     </div>
@@ -288,8 +296,6 @@ const breadcrumbItems = useBreadcrumbs()
             <UButton :label="$t('common.new')" icon="i-lucide-plus" @click="transactionsStore.openCreate()" />
           </div>
 
-          <RecurringPendingBanner />
-
           <UPageCard variant="subtle">
             <div class="flex items-start justify-between gap-4 mb-4">
               <div class="space-y-1">
@@ -301,6 +307,11 @@ const breadcrumbItems = useBreadcrumbs()
                 </p>
                 <p v-if="otherNetWorths" class="text-xs text-muted">
                   {{ $t('dashboard.also') }}: {{ otherNetWorths }}
+                </p>
+                <!-- A USD total that absorbed crypto is a market valuation, not
+                     settled cash — say so, and say how fresh the price is. -->
+                <p v-if="pricedAt && currency === 'USD'" class="text-xs text-muted">
+                  {{ $t('accounts.valuedAtSpot', { when: formatRelativeTime(pricedAt) }) }}
                 </p>
               </div>
               <UTabs

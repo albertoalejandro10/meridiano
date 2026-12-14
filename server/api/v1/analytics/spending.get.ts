@@ -53,5 +53,14 @@ export default defineEventHandler(async (event) => {
   for (const r of previous) rowFor(r).prevMonthTotal = r.total
   for (const r of yearAgo) rowFor(r).prevYearTotal = r.total
 
-  return { month, rows: [...rows.values()].sort((a, b) => b.total - a.total) }
+  // Fold crypto into USD after the three windows are merged (so a category's
+  // current, prev-month and prev-year totals move together) but before the
+  // sort, which has to rank the combined figures.
+  const folded = foldToUsd([...rows.values()], await usdRates(), {
+    key: r => r.categoryId ?? 'none',
+    money: ['total', 'prevMonthTotal', 'prevYearTotal'],
+    counts: ['count'],
+  })
+
+  return { month, rows: folded.sort((a, b) => b.total - a.total) }
 })

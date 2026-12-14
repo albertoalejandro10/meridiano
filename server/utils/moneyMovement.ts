@@ -1,5 +1,5 @@
 import { db, schema } from '@nuxthub/db'
-import { and, eq, gte, isNotNull, isNull, ne, sum } from 'drizzle-orm'
+import { and, eq, gte, isNotNull, ne, sum } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 // What it costs this user to move their own money around: the exchange rate
@@ -178,7 +178,7 @@ export interface FeeDragRow {
 
 /**
  * What share of the income earned in a currency was spent on moving money.
- * Income excludes transfer legs (matching computeCashflow) so only real
+ * Income excludes transfer legs and adjustments (isFlowRow) so only real
  * earnings count in the denominator; fee rows themselves carry a NULL
  * transferId, so they never leak into it.
  */
@@ -195,7 +195,7 @@ export async function computeFeeDrag(userId: string, monthsCount: number): Promi
     db
       .select({ currency: t.currency, total: sum(t.amount) })
       .from(t)
-      .where(and(eq(t.userId, userId), eq(t.type, 'INCOME'), isNull(t.transferId), gte(t.date, from)))
+      .where(and(eq(t.userId, userId), eq(t.type, 'INCOME'), isFlowRow(t), gte(t.date, from)))
       .groupBy(t.currency),
   ])
 

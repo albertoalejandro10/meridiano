@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
     .update(schema.users)
     .set({
       jobTitle: body.jobTitle,
-      income: body.income == null ? null : toAmount(body.income),
+      income: body.income == null ? null : toAmount(body.income, body.incomeCurrency ?? 'USD'),
       incomeCurrency: body.incomeCurrency,
       employmentType: body.employmentType,
       maritalStatus: body.maritalStatus,

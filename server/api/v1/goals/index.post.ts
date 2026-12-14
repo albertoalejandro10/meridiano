@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
       .insert(schema.goals)
       .values({
         ...rest,
-        targetAmount: toAmount(targetAmount),
+        targetAmount: toAmount(targetAmount, rest.currency),
         startDate: toDateStr(startDate),
         ...(targetDate != null && { targetDate: toDateStr(targetDate) }),
         userId,

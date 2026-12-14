@@ -22,7 +22,7 @@ export function useAccountStats(id: string, months: Ref<number>) {
       cashflow: [] as { month: string, income: number, expenses: number }[],
       categories: [] as AccountCategoryRow[],
       totals: { transactionCount: 0, thisMonthIncome: 0, thisMonthExpenses: 0, avgMonthlyNet: 0 },
-      reconciliations: [] as { date: string, statedBalance: number }[],
+      reconciliations: [] as { date: string, statedBalance: number, note: string | null }[],
     }),
   })
 }

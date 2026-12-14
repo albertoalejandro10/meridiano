@@ -1,5 +1,6 @@
 import { db, schema } from '@nuxthub/db'
 import { and, eq } from 'drizzle-orm'
+import { currencyDecimals, currencyEpsilon } from '~~/shared/currencies'
 import { isLiabilityType, reconcileSchema } from '~~/shared/schemas'
 
 // Record a reconciliation checkpoint: the account's real bank/platform balance
@@ -22,18 +23,21 @@ export default defineEventHandler(async (event) => {
   if (account.archived) throw createError({ statusCode: 400, statusMessage: 'Archived accounts cannot be reconciled' })
 
   const date = toDateStr(body.date)
-  const statedBalance = toAmount(body.statedBalance)
+  const statedBalance = toAmount(body.statedBalance, account.currency)
+  const note = body.note || null
 
   // The gap is measured against the balance the *server* derives, never a
   // client-sent one, so the account lands exactly on the stated figure even if
-  // the page was showing a stale balance. Under a cent there's nothing to
-  // correct — and numeric(14, 2) couldn't hold the correction anyway.
+  // the page was showing a stale balance. Below the currency's smallest unit
+  // there's nothing to correct — the column couldn't hold the correction
+  // anyway — and that unit is a cent on USD but a satoshi on BTC.
+  const decimals = currencyDecimals(account.currency)
   let adjustmentRow: typeof schema.transactions.$inferInsert | null = null
   if (body.applyAdjustment) {
     const current = (await accountsWithBalance(userId)).find(a => a.id === accountId)!
-    const diff = Number((body.statedBalance - current.balance).toFixed(2))
+    const diff = Number((body.statedBalance - current.balance).toFixed(decimals))
 
-    if (Math.abs(diff) >= 0.01) {
+    if (Math.abs(diff) >= currencyEpsilon(account.currency)) {
       adjustmentRow = {
         userId,
         accountId,
@@ -42,11 +46,13 @@ export default defineEventHandler(async (event) => {
         // missing income; on a liability, owing more means a missing charge.
         // The mirror of signedAmount() in server/utils/balances.ts.
         type: isLiabilityType(account.type) === (diff > 0) ? 'EXPENSE' : 'INCOME',
-        amount: toAmount(Math.abs(diff)),
+        amount: toAmount(Math.abs(diff), account.currency),
         currency: account.currency,
         date,
-        // No description on purpose: the row renders as its translated category
+        // The user's own reason, when given. Without one the description stays
+        // empty on purpose: the row then renders as its translated category
         // label, and server-side prose is English-only.
+        description: note,
       }
     }
   }
@@ -65,12 +71,14 @@ export default defineEventHandler(async (event) => {
     const [reconciliation] = existing
       ? await tx
           .update(schema.accountReconciliations)
-          .set({ statedBalance })
+          // A caller that sends no note (the one-click "up to date") keeps the
+          // day's existing reason; the modal always sends one ('' clears it).
+          .set({ statedBalance, note: body.note === undefined ? existing.note : note })
           .where(and(eq(schema.accountReconciliations.id, existing.id), eq(schema.accountReconciliations.userId, userId)))
           .returning()
       : await tx
           .insert(schema.accountReconciliations)
-          .values({ userId, accountId, statedBalance, date })
+          .values({ userId, accountId, statedBalance, date, note })
           .returning()
 
     return { reconciliation, adjustment: adjustment ?? null }

@@ -22,7 +22,9 @@ export default defineEventHandler(async (event) => {
       listId,
       name: body.name,
       quantity: toQty(body.quantity),
-      unitPrice: toAmount(body.unitPrice),
+      // Lists have no currency column — prices are entered in USD and the
+      // rates panel converts them for display, so 2 decimals is the precision.
+      unitPrice: toAmount(body.unitPrice, 'USD'),
       checked: body.checked,
       position: (row!.maxPosition ?? 0) + 1,
     })

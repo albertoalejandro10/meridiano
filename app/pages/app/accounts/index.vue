@@ -2,12 +2,14 @@
 definePageMeta({ layout: 'dashboard' })
 
 const { t } = useI18n()
-const { formatMoney, formatMoneyByCurrency } = useLocaleFormat()
+const { formatMoney, formatMoneyByCurrency, formatRelativeTime } = useLocaleFormat()
 
 useSeoMeta({ title: () => t('accounts.title') })
 
 const accountsStore = useAccountsStore()
-const { accounts } = storeToRefs(accountsStore)
+// Crypto balances come converted to USD, so the per-currency subtotals below
+// don't need to know crypto exists. Fiat keeps its own buckets.
+const { accounts, pricedAt } = useValuedAccounts()
 
 type Account = (typeof accounts)['value'][number]
 
@@ -73,14 +75,14 @@ function accountActions(account: Account) {
   return [
     [
       ...(!account.archived && canTransact(account.type)
-        ? [{ label: t('accounts.reconcile.action'), icon: 'i-lucide-check-check', onSelect: () => accountsStore.openReconcile(account) }]
+        ? [{ label: t('accounts.reconcile.action'), icon: 'i-lucide-check-check', onSelect: () => accountsStore.openReconcile(account.source) }]
         : []),
       ...(!account.archived && isFixedValueAsset(account.type)
-        ? [{ label: t('accounts.sell.submit'), icon: 'i-lucide-tag', onSelect: () => accountsStore.openSell(account) }]
+        ? [{ label: t('accounts.sell.submit'), icon: 'i-lucide-tag', onSelect: () => accountsStore.openSell(account.source) }]
         : []),
-      { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => accountsStore.openEdit(account) },
+      { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => accountsStore.openEdit(account.source) },
     ],
-    [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => accountsStore.confirmDelete(account) }],
+    [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => accountsStore.confirmDelete(account.source) }],
   ]
 }
 
@@ -137,6 +139,11 @@ const breadcrumbItems = useBreadcrumbs([
           </UPageCard>
         </div>
 
+        <!-- Totals that absorbed crypto are a market valuation, not settled cash. -->
+        <p v-if="pricedAt" class="-mt-6 mb-8 text-xs text-muted">
+          {{ $t('accounts.valuedAtSpot', { when: formatRelativeTime(pricedAt) }) }}
+        </p>
+
         <div class="space-y-8">
           <section v-for="section in sections" :key="section.key" class="space-y-4">
             <div class="flex items-baseline justify-between gap-4 border-b border-default pb-2">
@@ -181,10 +188,14 @@ const breadcrumbItems = useBreadcrumbs([
                       </NuxtLink>
                     </p>
                     <p class="text-xs text-muted">
-                      {{ group.label }} · {{ account.currency }}
+                      {{ group.label }} · {{ account.nativeCurrency }}
                     </p>
                     <p class="mt-2 text-lg font-semibold tabular-nums" :class="group.liability || account.balance < 0 ? 'text-error' : ''">
                       {{ formatMoney(account.balance, account.currency) }}
+                    </p>
+                    <!-- Converted balances still show what you actually hold. -->
+                    <p v-if="account.valued" class="text-xs text-muted tabular-nums">
+                      {{ formatMoney(account.nativeBalance, account.nativeCurrency) }}
                     </p>
                     <template v-if="canTransact(account.type)">
                       <p class="mt-1.5 flex items-center gap-1 text-xs" :class="isStaleAccount(account) ? 'text-warning' : 'text-muted'">
@@ -205,7 +216,7 @@ const breadcrumbItems = useBreadcrumbs([
                         variant="subtle"
                         size="xs"
                         class="relative z-10 mt-2"
-                        @click="accountsStore.confirmUpToDate(account)"
+                        @click="accountsStore.confirmUpToDate(account.source)"
                       />
                     </template>
                   </div>
@@ -250,6 +261,9 @@ const breadcrumbItems = useBreadcrumbs([
                   <div class="flex items-center gap-1 shrink-0">
                     <span class="text-sm font-semibold tabular-nums" :class="account.balance < 0 ? 'text-error' : ''">
                       {{ formatMoney(account.balance, account.currency) }}
+                      <span v-if="account.valued" class="font-normal text-muted">
+                        · {{ formatMoney(account.nativeBalance, account.nativeCurrency) }}
+                      </span>
                     </span>
                     <UDropdownMenu :items="accountActions(account)">
                       <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" size="xs" :aria-label="$t('common.actions')" />

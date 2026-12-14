@@ -1,35 +1,22 @@
 <script setup lang="ts">
-import type { ConversionRow, SpendingRow } from '~/composables/useAnalytics'
-import { NUMBER_LOCALES } from '~/composables/useLocaleFormat'
+import type { SpendingRow } from '~/composables/useAnalytics'
 
 definePageMeta({ layout: 'dashboard' })
 
 const { t, locale } = useI18n()
-const { formatMoney, formatMonth } = useLocaleFormat()
+const { formatMoney, formatMonth, formatRelativeTime } = useLocaleFormat()
 const { categoryLabel } = useCategoryLabel()
 const toast = useToast()
 
 useSeoMeta({ title: () => t('analytics.title') })
 
-const { accounts } = storeToRefs(useAccountsStore())
+const { accounts, pricedAt } = useValuedAccounts()
 
 // Same rule as the dashboard: amounts in different currencies are never summed,
-// so every card is scoped to one currency at a time.
-const presentCurrencies = computed(() => {
-  const counts = new Map<string, number>()
-  for (const a of accounts.value) {
-    if (!a.archived) counts.set(a.currency, (counts.get(a.currency) ?? 0) + 1)
-  }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-})
-const currencyOverride = ref<string>()
-const currency = computed({
-  get: () => (currencyOverride.value && presentCurrencies.value.includes(currencyOverride.value)
-    ? currencyOverride.value
-    : presentCurrencies.value[0] ?? 'USD'),
-  set: (value: string) => { currencyOverride.value = value },
-})
-const currencyItems = computed(() => presentCurrencies.value.map(c => ({ label: c, value: c })))
+// so every card is scoped to one currency at a time. Accounts are valued, and
+// the endpoints below fold crypto rows into USD at today's spot, so the tabs and
+// the data agree — there is no BTC tab and no BTC series.
+const { currency, items: currencyItems } = useCurrencyTabs(accounts)
 
 const months = ref(12)
 const rangeItems = computed(() => [3, 6, 12, 24].map(m => ({ label: t(`analytics.range.m${m}`), value: m })))
@@ -82,58 +69,6 @@ const avgSavingsRate = computed(() =>
   totalIncome.value > 0 ? (totalIncome.value - totalExpenses.value) / totalIncome.value : null)
 const savingsRateSeries = computed(() => cashflowRows.value.map(r => ({ month: r.month, rate: r.savingsRate })))
 const hasCashflow = computed(() => cashflowRows.value.some(r => r.income > 0 || r.expenses > 0))
-
-// --- Money movement (what transfers really cost) ---
-// The rate a cross-currency transfer realised is implicit in the pair and is
-// never stored, so it's recovered server-side; fees are attributed to the route
-// that charged them. Both stay per-currency — a rate is a ratio, not a total.
-const { data: moneyMovement } = useMoneyMovement(months)
-
-const conversionPairs = computed(() => {
-  const byPair = new Map<string, ConversionRow[]>()
-  for (const c of moneyMovement.value.conversions) {
-    // Conversions *out of* the selected currency: that's the rate the user got
-    // for the money they were holding.
-    if (c.sentCurrency !== currency.value) continue
-    const key = `${c.sentCurrency}:${c.receivedCurrency}`
-    const rows = byPair.get(key) ?? []
-    rows.push(c)
-    byPair.set(key, rows)
-  }
-  return [...byPair.entries()].map(([key, rows]) => {
-    const first = rows[0]!
-    const latest = rows[rows.length - 1]!
-    return {
-      key,
-      from: first.sentCurrency,
-      to: first.receivedCurrency,
-      rows,
-      latest,
-      series: rows.map(r => ({ date: r.date, rate: r.impliedRate })),
-      // Only meaningful once there are two rates to compare.
-      change: rows.length > 1 && first.impliedRate > 0
-        ? (latest.impliedRate - first.impliedRate) / first.impliedRate
-        : null,
-    }
-  })
-})
-
-// Binance P2P / BCV are VES-only references, and only worth a request when the
-// user actually converts into VES.
-const hasVesPair = computed(() => conversionPairs.value.some(p => p.to === 'VES'))
-const { data: vesRates, execute: loadVesRates } = await useFetch<{
-  bcv: { rate: number, updatedAt: string } | null
-  binance: { rate: number, updatedAt: string } | null
-}>('/api/v1/rates/ves', { key: 'rates:ves', immediate: false, default: () => ({ bcv: null, binance: null }) })
-watch(hasVesPair, (has) => { if (has) loadVesRates() }, { immediate: true })
-
-const feeRoutes = computed(() => moneyMovement.value.fees.filter(f => f.currency === currency.value))
-const feeTotal = computed(() => feeRoutes.value.reduce((sum, f) => sum + f.total, 0))
-const feeDrag = computed(() => moneyMovement.value.drag.find(d => d.currency === currency.value) ?? null)
-const hasMoneyMovement = computed(() => conversionPairs.value.length > 0 || feeRoutes.value.length > 0)
-
-const formatRate = (rate: number) =>
-  new Intl.NumberFormat(NUMBER_LOCALES[locale.value], { maximumFractionDigits: 2 }).format(rate)
 
 // --- Spending breakdown + trends (one response powers both) ---
 const currentMonth = toISODate(today()).slice(0, 7)
@@ -261,6 +196,11 @@ const breadcrumbItems = useBreadcrumbs([
             </h1>
             <p class="text-sm text-muted">
               {{ $t('analytics.subtitle') }}
+            </p>
+            <!-- Same note as the dashboard: these USD figures include crypto
+                 converted at today's price, so say so. -->
+            <p v-if="pricedAt && currency === 'USD'" class="mt-1 text-xs text-muted">
+              {{ $t('accounts.valuedAtSpot', { when: formatRelativeTime(pricedAt) }) }}
             </p>
           </div>
           <div class="flex items-center gap-2">

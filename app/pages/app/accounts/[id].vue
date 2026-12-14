@@ -5,12 +5,18 @@ const route = useRoute()
 const id = route.params.id as string
 
 const { t } = useI18n()
-const { formatMoney, formatFullDate } = useLocaleFormat()
+const { formatMoney, formatFullDate, formatRelativeTime } = useLocaleFormat()
 const { categoryLabel } = useCategoryLabel()
 
 const accountsStore = useAccountsStore()
 const transactionsStore = useTransactionsStore()
-const { accounts, status } = storeToRefs(accountsStore)
+const { status } = storeToRefs(accountsStore)
+// Valued, so a crypto account's headline balance reads in USD. Everything
+// derived from *history* — the stat tiles, the charts, the transaction rows —
+// stays in the account's own currency, because valuing past balances needs
+// price history the app doesn't store. `source` is the untouched account and is
+// what every action below must act on.
+const { accounts } = useValuedAccounts()
 
 // No single-account endpoint exists — the account row (with its derived
 // balance) comes from the app-wide accounts list.
@@ -47,7 +53,9 @@ const hasCashflow = computed(() => stats.value.cashflow.some(r => r.income > 0 |
 // --- Headline tiles ---
 const statTiles = computed(() => {
   const { thisMonthIncome, thisMonthExpenses, avgMonthlyNet, transactionCount } = stats.value.totals
-  const cur = account.value?.currency ?? 'USD'
+  // Native: these are sums over history, and the app stores no price history,
+  // so restating them at today's spot would misreport what actually moved.
+  const cur = account.value?.nativeCurrency ?? 'USD'
   return [
     { key: 'in', label: t('accounts.detail.stats.thisMonthIn'), value: formatMoney(thisMonthIncome, cur), class: 'text-success' },
     { key: 'out', label: t('accounts.detail.stats.thisMonthOut'), value: formatMoney(thisMonthExpenses, cur), class: 'text-error' },
@@ -95,18 +103,25 @@ function rowTitle(tx: Row) {
   return tx.description || categoryLabel(tx.category) || (tx.type === 'INCOME' ? t('transactions.income') : t('transactions.expense'))
 }
 
+// A transfer is edited as the pair it is, in the transfer modal.
 function rowActions(tx: Row) {
+  const edit = () => tx.transferId ? transactionsStore.openTransferEdit(tx.transferId) : transactionsStore.openEdit(tx)
   return [
-    tx.transferId ? [] : [{ label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => transactionsStore.openEdit(tx) }],
+    [{ label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: edit }],
     [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => transactionsStore.confirmDelete(tx) }],
-  ].filter(group => group.length)
+  ]
 }
 
 // --- Header actions (same guards as the accounts list) ---
+// Shortcuts into the shared modals with this account already picked. A
+// liability's usual transfer is a payment into it; an asset's is money out.
+const openNewTransaction = () => transactionsStore.openCreate({ accountId: id })
+const openTransfer = () => transactionsStore.openTransfer(isLiability.value ? { toAccountId: id } : { fromAccountId: id })
+
 async function onDelete() {
   if (!account.value) return
   leaving.value = true
-  if (await accountsStore.confirmDelete(account.value)) await navigateTo('/app/accounts')
+  if (await accountsStore.confirmDelete(account.value.source)) await navigateTo('/app/accounts')
   else leaving.value = false
 }
 
@@ -116,12 +131,12 @@ const actionItems = computed(() => {
   return [
     [
       ...(!a.archived && canTransact(a.type)
-        ? [{ label: t('accounts.reconcile.action'), icon: 'i-lucide-check-check', onSelect: () => accountsStore.openReconcile(a) }]
+        ? [{ label: t('accounts.reconcile.action'), icon: 'i-lucide-check-check', onSelect: () => accountsStore.openReconcile(a.source) }]
         : []),
       ...(!a.archived && isFixedValueAsset(a.type)
-        ? [{ label: t('accounts.sell.submit'), icon: 'i-lucide-tag', onSelect: () => accountsStore.openSell(a) }]
+        ? [{ label: t('accounts.sell.submit'), icon: 'i-lucide-tag', onSelect: () => accountsStore.openSell(a.source) }]
         : []),
-      { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => accountsStore.openEdit(a) },
+      { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => accountsStore.openEdit(a.source) },
     ],
     [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: onDelete }],
   ]
@@ -167,7 +182,7 @@ const breadcrumbItems = useBreadcrumbs([
                 <UBadge v-if="account.archived" :label="$t('accounts.archived')" color="neutral" variant="subtle" size="sm" />
               </div>
               <p class="text-sm text-muted">
-                {{ $t(accountTypeLabelKey(account.type)) }} · {{ account.currency }}
+                {{ $t(accountTypeLabelKey(account.type)) }} · {{ account.nativeCurrency }}
               </p>
               <template v-if="transactable">
                 <p class="mt-1 flex items-center gap-1 text-xs" :class="isStaleAccount(account) ? 'text-warning' : 'text-muted'">
@@ -181,24 +196,49 @@ const breadcrumbItems = useBreadcrumbs([
               </template>
             </div>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <div class="text-right">
               <p class="text-2xl font-semibold tabular-nums" :class="isLiability || account.balance < 0 ? 'text-error' : ''">
                 {{ formatMoney(account.balance, account.currency) }}
               </p>
+              <!-- What the account actually holds, under what it's worth. -->
+              <p v-if="account.valued" class="text-xs text-muted tabular-nums">
+                {{ formatMoney(account.nativeBalance, account.nativeCurrency) }}
+              </p>
               <p class="text-xs text-muted">
                 {{ isLiability ? $t('accounts.detail.amountOwed') : $t('accounts.detail.currentBalance') }}
               </p>
+              <p v-if="account.valuedAt" class="text-xs text-muted">
+                {{ $t('accounts.valuedAtSpot', { when: formatRelativeTime(account.valuedAt) }) }}
+              </p>
             </div>
-            <UButton
-              v-if="transactable && !account.archived"
-              :label="$t('accounts.freshness.confirm')"
-              icon="i-lucide-check-check"
-              color="neutral"
-              variant="subtle"
-              size="sm"
-              @click="accountsStore.confirmUpToDate(account)"
-            />
+            <template v-if="transactable && !account.archived">
+              <UButton :label="$t('transactions.new')" icon="i-lucide-plus" size="sm" @click="openNewTransaction" />
+              <UButton
+                :label="$t('transactions.batch.action')"
+                icon="i-lucide-list-plus"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+                @click="transactionsStore.openBatch(account.source)"
+              />
+              <UButton
+                :label="$t('transactions.transfer')"
+                icon="i-lucide-arrow-left-right"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+                @click="openTransfer"
+              />
+              <UButton
+                :label="$t('accounts.freshness.confirm')"
+                icon="i-lucide-check-check"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+                @click="accountsStore.confirmUpToDate(account.source)"
+              />
+            </template>
             <UDropdownMenu :items="actionItems">
               <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" :aria-label="$t('common.actions')" />
             </UDropdownMenu>
@@ -223,9 +263,9 @@ const breadcrumbItems = useBreadcrumbs([
                 v-if="!account.archived && isFixedValueAsset(account.type)"
                 :label="$t('accounts.sell.submit')"
                 icon="i-lucide-tag"
-                @click="accountsStore.openSell(account)"
+                @click="accountsStore.openSell(account.source)"
               />
-              <UButton :label="$t('common.edit')" icon="i-lucide-pencil" color="neutral" variant="subtle" @click="accountsStore.openEdit(account)" />
+              <UButton :label="$t('common.edit')" icon="i-lucide-pencil" color="neutral" variant="subtle" @click="accountsStore.openEdit(account.source)" />
             </div>
           </div>
         </UPageCard>
@@ -247,7 +287,7 @@ const breadcrumbItems = useBreadcrumbs([
 
           <!-- balance history -->
           <UPageCard :title="isLiability ? $t('accounts.detail.amountOwedHistory') : $t('accounts.detail.balanceHistory')" variant="subtle">
-            <ChartNetWorth v-if="balanceSeries.length" :data="balanceSeries" :currency="account.currency" />
+            <ChartNetWorth v-if="balanceSeries.length" :data="balanceSeries" :currency="account.nativeCurrency" />
             <p v-else class="text-sm text-muted">
               {{ $t('accounts.detail.cashflow.empty') }}
             </p>
@@ -255,7 +295,7 @@ const breadcrumbItems = useBreadcrumbs([
 
           <!-- money in / out -->
           <UPageCard :title="$t('accounts.detail.cashflow.title')" :description="$t('accounts.detail.cashflow.description')" variant="subtle">
-            <ChartCashflow v-if="hasCashflow" :data="stats.cashflow" :currency="account.currency" />
+            <ChartCashflow v-if="hasCashflow" :data="stats.cashflow" :currency="account.nativeCurrency" />
             <p v-else class="text-sm text-muted">
               {{ $t('accounts.detail.cashflow.empty') }}
             </p>
@@ -264,7 +304,7 @@ const breadcrumbItems = useBreadcrumbs([
           <!-- spending by category -->
           <UPageCard :title="$t('accounts.detail.categories.title')" variant="subtle">
             <div v-if="spendingSegments.length" class="grid items-center gap-6 md:grid-cols-2">
-              <ChartSpendingDonut :data="spendingSegments" :currency="account.currency" />
+              <ChartSpendingDonut :data="spendingSegments" :currency="account.nativeCurrency" />
               <div class="divide-y divide-default">
                 <div
                   v-for="segment in spendingSegments"
@@ -278,7 +318,7 @@ const breadcrumbItems = useBreadcrumbs([
                   </span>
                   <span class="flex shrink-0 items-center gap-2">
                     <span class="w-9 text-right text-xs text-muted">{{ formatPercent(segment.value, spendingTotal) }}</span>
-                    <span class="w-24 text-right text-sm font-semibold tabular-nums">{{ formatMoney(segment.value, account.currency) }}</span>
+                    <span class="w-24 text-right text-sm font-semibold tabular-nums">{{ formatMoney(segment.value, account.nativeCurrency) }}</span>
                   </span>
                 </div>
               </div>
@@ -347,9 +387,18 @@ const breadcrumbItems = useBreadcrumbs([
                 </div>
               </div>
             </div>
-            <p v-else class="text-sm text-muted">
-              {{ $t('accounts.detail.recent.empty') }}
-            </p>
+            <div v-else class="flex flex-col items-start gap-3">
+              <p class="text-sm text-muted">
+                {{ $t('accounts.detail.recent.empty') }}
+              </p>
+              <UButton
+                v-if="!account.archived"
+                :label="$t('transactions.new')"
+                icon="i-lucide-plus"
+                size="xs"
+                @click="openNewTransaction"
+              />
+            </div>
           </UPageCard>
 
           <!-- reconciliation history -->
@@ -365,7 +414,7 @@ const breadcrumbItems = useBreadcrumbs([
                   color="neutral"
                   variant="subtle"
                   size="xs"
-                  @click="accountsStore.confirmUpToDate(account)"
+                  @click="accountsStore.confirmUpToDate(account.source)"
                 />
                 <UButton
                   :label="$t('accounts.reconcile.action')"
@@ -373,7 +422,7 @@ const breadcrumbItems = useBreadcrumbs([
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  @click="accountsStore.openReconcile(account)"
+                  @click="accountsStore.openReconcile(account.source)"
                 />
               </div>
             </div>
@@ -384,11 +433,14 @@ const breadcrumbItems = useBreadcrumbs([
                 :key="`${r.date}:${r.statedBalance}`"
                 class="flex items-center justify-between gap-4 py-2"
               >
-                <span class="flex items-center gap-2 text-sm">
-                  <UIcon name="i-lucide-check-check" class="size-4 text-muted" />
-                  {{ formatFullDate(r.date) }}
+                <span class="flex min-w-0 items-start gap-2 text-sm">
+                  <UIcon name="i-lucide-check-check" class="mt-0.5 size-4 shrink-0 text-muted" />
+                  <span class="min-w-0">
+                    {{ formatFullDate(r.date) }}
+                    <span v-if="r.note" class="block truncate text-xs text-muted" :title="r.note">{{ r.note }}</span>
+                  </span>
                 </span>
-                <span class="text-sm font-medium tabular-nums">{{ formatMoney(r.statedBalance, account.currency) }}</span>
+                <span class="shrink-0 text-sm font-medium tabular-nums">{{ formatMoney(r.statedBalance, account.nativeCurrency) }}</span>
               </div>
             </div>
             <p v-else class="text-sm text-muted">

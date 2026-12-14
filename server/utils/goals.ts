@@ -1,5 +1,5 @@
 import { db, schema } from '@nuxthub/db'
-import { and, eq, gte, isNull, sum } from 'drizzle-orm'
+import { and, eq, gte, sum } from 'drizzle-orm'
 import { subMonths } from 'date-fns'
 import { isLiabilityType } from '~~/shared/schemas'
 import type { AccountWithBalance } from './balances'
@@ -11,8 +11,9 @@ type GoalRow = typeof schema.goals.$inferSelect
 type GoalWithLinks = GoalRow & { links: { accountId: string }[] }
 
 /**
- * The user's trailing average *monthly* net savings (INCOME − EXPENSE, transfers
- * excluded) per currency, over the last `months`. This is the "economic reality"
+ * The user's trailing average *monthly* net savings (INCOME − EXPENSE, same rows as
+ * the cashflow chart — see isCashflowRow: money converted to another fiat
+ * currency is spent; own-account transfers and adjustments are not) per currency, over the last `months`. This is the "economic reality"
  * baseline the UI compares against the amount a goal still needs each month.
  */
 export async function recentMonthlyNetByCurrency(userId: string, months = 6): Promise<Map<string, number>> {
@@ -21,7 +22,7 @@ export async function recentMonthlyNetByCurrency(userId: string, months = 6): Pr
   const rows = await db
     .select({ currency: t.currency, type: t.type, total: sum(t.amount) })
     .from(t)
-    .where(and(eq(t.userId, userId), gte(t.date, since), isNull(t.transferId)))
+    .where(and(eq(t.userId, userId), gte(t.date, since), isCashflowRow(t)))
     .groupBy(t.currency, t.type)
 
   const net = new Map<string, number>()

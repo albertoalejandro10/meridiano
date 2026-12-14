@@ -8,9 +8,10 @@ const accountsStore = useAccountsStore()
 const { reconcileModalOpen: open, reconcilingAccount: account } = storeToRefs(accountsStore)
 const { reconcileAccount } = accountsStore
 
-const state = reactive<{ statedBalance: number | null, date: string }>({
+const state = reactive<{ statedBalance: number | null, date: string, note: string }>({
   statedBalance: null,
   date: toISODate(new Date()),
+  note: '',
 })
 
 // On by default: a user who typed a different balance almost always means "make
@@ -23,6 +24,7 @@ const { saving, submit } = useModalForm(open, () => {
   // that the user types what their bank actually shows.
   state.statedBalance = null
   state.date = toISODate(new Date())
+  state.note = ''
   adjust.value = true
 })
 
@@ -32,7 +34,9 @@ const liability = computed(() => account.value ? accountGroup(account.value.type
 const diff = computed(() => {
   if (state.statedBalance === null || typeof state.statedBalance !== 'number' || !account.value) return null
   const d = state.statedBalance - account.value.balance
-  return Math.abs(d) < 0.005 ? 0 : d
+  // Below half the currency's smallest unit there is nothing to correct — half
+  // a cent on USD, half a satoshi on BTC.
+  return Math.abs(d) < currencyEpsilon(account.value.currency) / 2 ? 0 : d
 })
 
 // Which kind of transactions the difference points at: on assets more real
@@ -64,6 +68,18 @@ const adjustPreview = computed(() => {
   })
 })
 
+// The alternative to an adjustment: register what's actually missing. Batch
+// entry counts the gap down as rows are added; reconcile again afterwards to
+// save the checkpoint.
+const transactionsStore = useTransactionsStore()
+function enterMissing() {
+  if (!account.value || !diff.value) return
+  const reconciling = account.value
+  const gap = diff.value
+  open.value = false
+  transactionsStore.openBatch(reconciling, { diff: gap })
+}
+
 async function onSubmit() {
   const reconciling = account.value
   if (!reconciling || state.statedBalance === null) return
@@ -72,6 +88,9 @@ async function onSubmit() {
     statedBalance: Number(state.statedBalance),
     date: new Date(state.date),
     applyAdjustment: adjusting.value,
+    // Always sent, even empty: '' tells the server to clear the day's note
+    // when re-reconciling the same date.
+    note: state.note,
   }))
 }
 </script>
@@ -97,7 +116,7 @@ async function onSubmit() {
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="liability ? $t('accounts.reconcile.actualOwed') : $t('accounts.reconcile.actualBalance')" name="statedBalance" required>
-            <UInput v-model.number="state.statedBalance" type="number" step="0.01" placeholder="0.00" class="w-full" autofocus />
+            <UInput v-model.number="state.statedBalance" type="number" :step="amountStep(account?.currency)" placeholder="0.00" class="w-full" autofocus />
           </UFormField>
           <UFormField :label="$t('common.date')" name="date">
             <UInput v-model="state.date" type="date" class="w-full" />
@@ -119,8 +138,27 @@ async function onSubmit() {
             :title="diffMessage"
             :description="adjustPreview ?? $t('accounts.reconcile.diffHint')"
           />
-          <UCheckbox v-model="adjust" :label="$t('accounts.reconcile.adjust')" />
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <UCheckbox v-model="adjust" :label="$t('accounts.reconcile.adjust')" />
+            <UButton
+              :label="$t('accounts.reconcile.enterMissing')"
+              icon="i-lucide-list-plus"
+              color="neutral"
+              variant="subtle"
+              size="xs"
+              @click="enterMissing"
+            />
+          </div>
         </template>
+
+        <UFormField
+          :label="$t('accounts.reconcile.reason')"
+          name="note"
+          :hint="$t('common.optional')"
+          :help="adjusting ? $t('accounts.reconcile.reasonHint') : undefined"
+        >
+          <UInput v-model="state.note" :placeholder="$t('accounts.reconcile.reasonPlaceholder')" :maxlength="200" class="w-full" />
+        </UFormField>
 
         <ModalActions
           :submit-label="adjusting ? $t('accounts.reconcile.submitAdjust') : $t('accounts.reconcile.submit')"

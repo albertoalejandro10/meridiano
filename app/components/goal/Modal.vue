@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { ListboxItem } from '@nuxt/ui'
-import { goalSchema, goalIcons, goalColors, currencies, type GoalInput } from '~~/shared/schemas'
+import { goalSchema, goalIcons, goalColors, type GoalInput } from '~~/shared/schemas'
 
 const { t } = useI18n()
+const currencyOptions = useCurrencyOptions()
 const { formatMoney } = useLocaleFormat()
 
 const goalsStore = useGoalsStore()
@@ -93,10 +94,10 @@ const onSubmit = () => submit(() => {
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="$t('goals.modal.targetAmount')" name="targetAmount" required>
-            <UInput v-model.number="state.targetAmount" type="number" step="0.01" min="0" class="w-full" />
+            <UInput v-model.number="state.targetAmount" type="number" :step="amountStep(state.currency)" min="0" class="w-full" />
           </UFormField>
           <UFormField :label="$t('common.currency')" name="currency" :help="goal ? $t('goals.modal.currencyHelp') : undefined">
-            <USelect v-model="state.currency" :items="[...currencies]" :disabled="!!goal" class="w-full" />
+            <USelect v-model="state.currency" :items="currencyOptions" value-key="value" :disabled="!!goal" class="w-full" />
           </UFormField>
         </div>
 

@@ -37,7 +37,7 @@ export default defineEventHandler(async (event) => {
   const expenseId = crypto.randomUUID()
   const incomeId = crypto.randomUUID()
   const date = toDateStr(body.date)
-  const amount = toAmount(body.amount)
+  const amount = toAmount(body.amount, asset.currency)
   const description = body.description ?? `Sold ${asset.name}`
 
   const rows: (typeof schema.transactions.$inferInsert)[] = [
@@ -54,7 +54,7 @@ export default defineEventHandler(async (event) => {
       accountId: asset.id,
       categoryId: feesCategoryId,
       type: 'EXPENSE',
-      amount: toAmount(body.internalFee),
+      amount: toAmount(body.internalFee, asset.currency),
       currency: asset.currency,
       date,
       description: 'Internal sale fee',
@@ -68,7 +68,7 @@ export default defineEventHandler(async (event) => {
       accountId: destination.id,
       categoryId: feesCategoryId,
       type: 'EXPENSE',
-      amount: toAmount(body.externalFee),
+      amount: toAmount(body.externalFee, destination.currency),
       currency: destination.currency,
       date,
       description: 'External sale fee',

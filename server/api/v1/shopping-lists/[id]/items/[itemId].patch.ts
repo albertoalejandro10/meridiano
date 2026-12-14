@@ -14,7 +14,8 @@ export default defineEventHandler(async (event) => {
   const data = {
     ...rest,
     ...(quantity !== undefined && { quantity: toQty(quantity) }),
-    ...(unitPrice !== undefined && { unitPrice: toAmount(unitPrice) }),
+    // Lists are USD-priced (see the POST handler).
+    ...(unitPrice !== undefined && { unitPrice: toAmount(unitPrice, 'USD') }),
   }
   assertNotEmpty(data)
 

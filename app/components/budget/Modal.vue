@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { budgetSchema, currencies, type BudgetInput } from '~~/shared/schemas'
+import { budgetSchema, type BudgetInput } from '~~/shared/schemas'
 
 const { categoryLabel, sortCategories } = useCategoryLabel()
+const currencyOptions = useCurrencyOptions()
 
 const budgetsStore = useBudgetsStore()
 // `editing` doubles as the mode switch: with an id → edit, without → create
@@ -57,10 +58,10 @@ const onSubmit = () => submit(() =>
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="$t('budgets.modal.amount')" name="amount" :help="$t('budgets.modal.amountHelp')" required>
-            <UInput v-model.number="state.amount" type="number" step="0.01" min="0" class="w-full" autofocus />
+            <UInput v-model.number="state.amount" type="number" :step="amountStep(state.currency)" min="0" class="w-full" autofocus />
           </UFormField>
           <UFormField :label="$t('common.currency')" name="currency" :help="isEdit ? $t('budgets.modal.currencyHelp') : undefined">
-            <USelect v-model="state.currency" :items="[...currencies]" :disabled="isEdit" class="w-full" />
+            <USelect v-model="state.currency" :items="currencyOptions" value-key="value" :disabled="isEdit" class="w-full" />
           </UFormField>
         </div>
 

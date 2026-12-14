@@ -17,10 +17,10 @@ export default defineEventHandler(async (event) => {
 
   const [income] = await db
     .insert(schema.budgetIncomes)
-    .values({ userId, currency: body.currency, amount: toAmount(body.amount) })
+    .values({ userId, currency: body.currency, amount: toAmount(body.amount, body.currency) })
     .onConflictDoUpdate({
       target: [schema.budgetIncomes.userId, schema.budgetIncomes.currency],
-      set: { amount: toAmount(body.amount) },
+      set: { amount: toAmount(body.amount, body.currency) },
     })
     .returning()
 

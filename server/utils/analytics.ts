@@ -1,8 +1,59 @@
 import { db, schema } from '@nuxthub/db'
-import { and, count, desc, eq, gte, isNull, lte, sql, sum } from 'drizzle-orm'
+import { and, count, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, sum } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { subMonths } from 'date-fns'
 import type { AccountType, TransactionType } from '~~/shared/schemas'
 import { isLiabilityType } from '~~/shared/schemas'
+import { fiatCurrencies } from '~~/shared/currencies'
+
+/**
+ * The categorized income/spending rows. Two kinds of row move a balance without
+ * being money earned or spent, and both are left out:
+ * - transfer legs — money moving between the user's own accounts;
+ * - reconciliation adjustments — a correction to the books. One batch of
+ *   reconciles can write thousands in "income" on one account and "spending"
+ *   on another when the real story was an unrecorded move between them.
+ * Both still count in balances and net worth; only the flow figures skip them.
+ * Used where a row needs a category (spending by category, fee drag's income).
+ */
+export function isFlowRow(t: typeof schema.transactions): SQL {
+  const c = schema.categories
+  const adjustmentIds = db.select({ id: c.id }).from(c).where(eq(c.slug, adjustmentCategory.slug))
+  return and(isNull(t.transferId), or(isNull(t.categoryId), notInArray(t.categoryId, adjustmentIds)))!
+}
+
+/**
+ * A transfer leg whose pair is in a *different fiat* currency (USD → VES).
+ * Each fiat currency is its own cashflow world — the app never sums across
+ * them — so money converted out of USD is spent as far as the USD books go
+ * (VES is where it gets spent), and arrives as income on the VES side. The FX
+ * rate actually obtained lives in the pair, so no rate history is needed.
+ * Crypto legs stay out: coins are valued into USD, so a USD → BTC buy is a
+ * move within one world, not money leaving it.
+ */
+export function isFiatExchangeLeg(t: typeof schema.transactions): SQL {
+  const fiat = [...fiatCurrencies]
+  const pair = alias(schema.transactions, 'pair')
+  return and(
+    isNotNull(t.transferId),
+    inArray(t.currency, fiat),
+    exists(db.select({ one: sql`1` }).from(pair).where(and(
+      eq(pair.transferId, t.transferId),
+      ne(pair.id, t.id),
+      ne(pair.currency, t.currency),
+      inArray(pair.currency, fiat),
+    ))),
+  )!
+}
+
+/**
+ * What the cashflow figures (income vs expenses, savings rate, goal pace)
+ * count: the categorized flows plus fiat currency exchanges.
+ */
+export function isCashflowRow(t: typeof schema.transactions): SQL {
+  return or(isFlowRow(t), isFiatExchangeLeg(t))!
+}
 
 // 'yyyy-MM' month bucket for grouping transactions in SQL. The date column is a
 // pg `date`, so to_char is exact (no timezone involved).
@@ -59,7 +110,7 @@ export async function computeCashflow(userId: string, monthsCount: number): Prom
   const sums = await db
     .select({ month, currency: t.currency, type: t.type, total: sum(t.amount) })
     .from(t)
-    .where(and(eq(t.userId, userId), gte(t.date, `${months[0]}-01`), isNull(t.transferId)))
+    .where(and(eq(t.userId, userId), gte(t.date, `${months[0]}-01`), isCashflowRow(t)))
     .groupBy(month, t.currency, t.type)
 
   const byKey = new Map<string, { income: number, expenses: number }>()
@@ -84,6 +135,21 @@ export async function computeCashflow(userId: string, monthsCount: number): Prom
       savingsRate: entry.income > 0 ? net / entry.income : null,
     }
   }))
+}
+
+/**
+ * computeCashflow's rows with crypto folded into USD (see foldToUsd). Kept
+ * outside computeCashflow because its zero-fill runs once per present currency,
+ * so it has to finish before two currencies become one. Shared by the cashflow
+ * endpoint, the AI digest and the chat's cashflow tool.
+ */
+export function foldCashflowToUsd(rows: CashflowRow[], rates: Record<string, number>): CashflowRow[] {
+  return foldToUsd(rows, rates, {
+    key: r => r.month,
+    money: ['income', 'expenses', 'net'],
+    // A ratio can't be summed — recompute it from the merged totals.
+    finalize: r => ({ ...r, savingsRate: r.income > 0 ? r.net / r.income : null }),
+  })
 }
 
 export interface SpendingTotalRow {
@@ -116,8 +182,9 @@ export async function computeSpendingTotals(userId: string, month: string, type:
     })
     .from(t)
     .leftJoin(schema.categories, eq(t.categoryId, schema.categories.id))
-    // Transfer legs move money between own accounts — not income/spending.
-    .where(and(eq(t.userId, userId), eq(t.type, type), isNull(t.transferId), gte(t.date, from), lte(t.date, to)))
+    // Transfer legs and reconciliation adjustments aren't income/spending.
+    // Fiat exchanges count in cashflow, but they have no category to break down.
+    .where(and(eq(t.userId, userId), eq(t.type, type), isFlowRow(t), gte(t.date, from), lte(t.date, to)))
     .groupBy(t.currency, t.categoryId, schema.categories.name, schema.categories.slug, schema.categories.icon)
     .orderBy(desc(sum(t.amount)))
 

@@ -7,14 +7,17 @@ import type { NetWorthGroup } from '~~/server/utils/analytics'
 // never stored, so history is reconstructed the same way current balances are
 // derived (see server/utils/balances.ts): initialBalance plus a running sum of
 // signed monthly transaction totals. Archived accounts are excluded, matching
-// the dashboard's current net-worth figure.
+// the dashboard's current net-worth figure. Crypto balances are folded into the
+// USD series at today's spot (see server/utils/valuation.ts) so a coin doesn't
+// get a series of its own that says nothing.
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   const q = await getValidatedQuery(event, analyticsRangeQuerySchema.parse)
 
   const t = schema.transactions
   const month = monthExpr(t)
-  const [accounts, sums] = await Promise.all([
+  const [rates, accounts, sums] = await Promise.all([
+    usdRates(),
     db.query.accounts.findMany({
       where: (a, { and, eq }) => and(eq(a.userId, userId), eq(a.archived, false)),
     }),
@@ -53,8 +56,14 @@ export default defineEventHandler(async (event) => {
     // Months before the account existed contribute nothing, so an account
     // created mid-window doesn't retroactively lift earlier months.
     const group = netWorthGroupOf(account.type)
+    // A crypto account is valued into the USD bucket at today's spot, so it
+    // stops being a series of its own; `bucketFor` already merges by
+    // (currency, month), so it simply lands in the USD bucket alongside the
+    // dollar accounts. An unpriced coin gets a null factor and keeps its own.
+    const factor = usdFactor(account.currency, rates)
+    const currency = factor == null ? account.currency : 'USD'
     for (const point of replayMonthlyBalance(account, accountSums, months)) {
-      if (point.active) bucketFor(account.currency, point.month)[group] += point.value
+      if (point.active) bucketFor(currency, point.month)[group] += point.value * (factor ?? 1)
     }
   }
 
