@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { cadences, recurringSchema, type Cadence, type TransactionType } from '~~/shared/schemas'
+import { recurringSchema, type TransactionType } from '~~/shared/schemas'
 
 const { t } = useI18n()
 const { categoryLabel, sortCategories } = useCategoryLabel()
@@ -20,8 +20,7 @@ const state = reactive({
   type: 'EXPENSE' as TransactionType,
   accountId: undefined as string | undefined,
   categoryId: null as string | null,
-  cadence: 'MONTHLY' as Cadence,
-  // Optional: leaving it empty means "I have no guess, ask me every time".
+  // Optional: only used until the first real payment, which then wins.
   amount: undefined as number | undefined,
   startDate: toISODate(today()),
   endDate: '' as string,
@@ -33,10 +32,6 @@ const typeItems = computed(() => [
   { label: t('transactions.income'), value: 'INCOME' },
 ])
 
-const cadenceItems = computed(() =>
-  cadences.map(c => ({ label: t(`common.cadence.${c}`), value: c })),
-)
-
 // Same filter as the transaction modal: only accounts you can transact on, and
 // never a stale archived one (keeping the current selection so editing a
 // template on an archived account doesn't silently blank the field).
@@ -45,6 +40,9 @@ const accountItems = computed(() =>
     .filter(a => canTransact(a.type) && (!a.archived || a.id === state.accountId))
     .map(a => ({ label: `${a.name} (${a.currency})`, value: a.id })),
 )
+
+// The estimate is entered in the account's currency, which sets its precision.
+const accountCurrency = computed(() => accounts.value.find(a => a.id === state.accountId)?.currency)
 
 const categoryItems = computed(() => [
   { label: t('transactions.modal.noCategory'), value: null },
@@ -58,7 +56,6 @@ const { saving, submit } = useModalForm(open, () => {
   state.type = editingTemplate?.type ?? 'EXPENSE'
   state.accountId = editingTemplate?.accountId ?? accountItems.value[0]?.value
   state.categoryId = editingTemplate?.categoryId ?? null
-  state.cadence = editingTemplate?.cadence ?? 'MONTHLY'
   state.amount = editingTemplate?.amount ?? undefined
   state.startDate = editingTemplate?.startDate ?? toISODate(today())
   state.endDate = (editingTemplate && 'endDate' in editingTemplate ? editingTemplate.endDate : null) ?? ''
@@ -78,7 +75,6 @@ const onSubmit = () => submit(() => {
     type: state.type,
     accountId: state.accountId!,
     categoryId: state.categoryId,
-    cadence: state.cadence,
     amount: state.amount ?? null,
     startDate: new Date(state.startDate),
     endDate: state.endDate ? new Date(state.endDate) : null,
@@ -112,23 +108,19 @@ const onSubmit = () => submit(() => {
         </UFormField>
 
         <div class="grid grid-cols-2 gap-4">
-          <UFormField :label="$t('recurring.modal.account')" name="accountId" required>
+          <UFormField :label="$t('recurring.modal.account')" name="accountId" :help="$t('recurring.modal.accountHelp')" required>
             <USelectMenu v-model="state.accountId" :items="accountItems" value-key="value" class="w-full" :placeholder="$t('transactions.modal.selectAccount')" />
           </UFormField>
-          <UFormField :label="$t('recurring.modal.cadence')" name="cadence" required>
-            <USelect v-model="state.cadence" :items="cadenceItems" value-key="value" class="w-full" />
+          <UFormField :label="$t('transactions.modal.category')" name="categoryId">
+            <USelectMenu v-model="state.categoryId" :items="categoryItems" value-key="value" class="w-full" :placeholder="$t('transactions.modal.noCategory')" />
           </UFormField>
         </div>
-
-        <UFormField :label="$t('transactions.modal.category')" name="categoryId">
-          <USelectMenu v-model="state.categoryId" :items="categoryItems" value-key="value" class="w-full" :placeholder="$t('transactions.modal.noCategory')" />
-        </UFormField>
 
         <UFormField :label="$t('recurring.modal.estimate')" name="amount" :help="$t('recurring.modal.estimateHelp')">
           <UInput
             v-model.number="state.amount"
             type="number"
-            step="0.01"
+            :step="amountStep(accountCurrency)"
             min="0"
             :placeholder="$t('recurring.modal.estimatePlaceholder')"
             class="w-full"

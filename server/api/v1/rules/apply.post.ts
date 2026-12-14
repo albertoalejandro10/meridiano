@@ -1,5 +1,6 @@
 import { db, schema } from '@nuxthub/db'
 import { and, inArray, isNull } from 'drizzle-orm'
+import { matchCategory } from '~~/shared/rules'
 
 // Retroactively run the user's rules over existing uncategorized transactions.
 // Transfer legs and fee rows are excluded (intentionally uncategorized / system-set).

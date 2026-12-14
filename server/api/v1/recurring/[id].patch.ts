@@ -10,15 +10,20 @@ export default defineEventHandler(async (event) => {
   const existing = await db.query.recurringTransactions.findFirst({
     where: (r, { and, eq }) => and(eq(r.id, id), eq(r.userId, userId)),
     columns: { id: true },
+    with: { account: { columns: { currency: true } } },
   })
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Recurring payment not found' })
 
+  // The estimate is rounded to the account's precision, so moving the template
+  // to another account can change it.
+  let currency = existing.account.currency
   if (body.accountId) {
     const account = await db.query.accounts.findFirst({
       where: (a, { and, eq }) => and(eq(a.id, body.accountId!), eq(a.userId, userId)),
-      columns: { id: true },
+      columns: { id: true, currency: true },
     })
     if (!account) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
+    currency = account.currency
   }
   if (body.categoryId) await requireOwnCategory(userId, body.categoryId)
 
@@ -31,7 +36,7 @@ export default defineEventHandler(async (event) => {
     .update(schema.recurringTransactions)
     .set({
       ...rest,
-      ...(amount !== undefined && { amount: amount == null ? null : toAmount(amount) }),
+      ...(amount !== undefined && { amount: amount == null ? null : toAmount(amount, currency) }),
       ...(startDate !== undefined && { startDate: toDateStr(startDate) }),
       ...(endDate !== undefined && { endDate: endDate ? toDateStr(endDate) : null }),
     })

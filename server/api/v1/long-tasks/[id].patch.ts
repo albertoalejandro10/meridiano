@@ -14,12 +14,22 @@ export default defineEventHandler(async (event) => {
   })
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Long task not found' })
 
-  const { targetDate, done, ...rest } = body
+  // Same rule as monthly tasks: the project follows the category when there is one.
+  const mergedProjectId = body.projectId !== undefined || body.categoryId !== undefined
+    ? await resolveTaskProject(
+        userId,
+        (body.categoryId === undefined ? existing.categoryId : body.categoryId) ?? null,
+        body.projectId ?? existing.projectId,
+      )
+    : undefined
+
+  const { targetMonth, done, ...rest } = body
   const [updated] = await db
     .update(schema.longTasks)
     .set({
       ...rest,
-      ...(targetDate !== undefined && { targetDate: targetDate ? toDateStr(targetDate) : null }),
+      ...(mergedProjectId !== undefined && { projectId: mergedProjectId }),
+      ...(targetMonth !== undefined && { targetMonth: targetMonth ?? null }),
       // completedAt is server-managed: stamped on the false→true transition,
       // cleared on true→false, untouched otherwise.
       ...(done !== undefined && done !== existing.done && {

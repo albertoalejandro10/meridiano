@@ -19,7 +19,9 @@ export default defineEventHandler(async (event) => {
     db.query.tasks.findMany({
       where: (t, { and, eq, lt }) => and(eq(t.userId, userId), eq(t.done, false), lt(t.month, month)),
       orderBy: (t, { asc }) => [asc(t.month), asc(t.createdAt)],
-      columns: { id: true, title: true, month: true, priority: true, categoryId: true },
+      // projectId rides along so the carry-over banner can scope its count to
+      // the active project, like every other figure on the page.
+      columns: { id: true, title: true, month: true, priority: true, categoryId: true, projectId: true },
     }),
   ])
 

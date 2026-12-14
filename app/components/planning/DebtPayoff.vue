@@ -5,7 +5,10 @@ import type { PayoffStrategy } from '~/utils/planning'
 const { t, locale } = useI18n()
 const { formatMoney, formatMonth } = useLocaleFormat()
 
-const { accounts } = storeToRefs(useAccountsStore())
+// Valued, so a crypto-denominated debt is planned in USD at today's spot rather
+// than in coins. The APR and monthly payment below are keyed by account id, so
+// the saved terms survive — but the payment the user types is now a USD figure.
+const { accounts } = useValuedAccounts()
 
 // Only debts with something left to pay: liability accounts owe a positive
 // derived balance (see server/utils/balances.ts).
@@ -14,19 +17,7 @@ const liabilities = computed(() => accounts.value.filter(a =>
 
 // Same rule as analytics: amounts in different currencies are never summed,
 // so the plan is scoped to one currency at a time.
-const presentCurrencies = computed(() => {
-  const counts = new Map<string, number>()
-  for (const a of liabilities.value) counts.set(a.currency, (counts.get(a.currency) ?? 0) + 1)
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-})
-const currencyOverride = ref<string>()
-const currency = computed({
-  get: () => (currencyOverride.value && presentCurrencies.value.includes(currencyOverride.value)
-    ? currencyOverride.value
-    : presentCurrencies.value[0] ?? 'USD'),
-  set: (value: string) => { currencyOverride.value = value },
-})
-const currencyItems = computed(() => presentCurrencies.value.map(c => ({ label: c, value: c })))
+const { currency, items: currencyItems } = useCurrencyTabs(liabilities)
 
 const debts = computed(() => liabilities.value.filter(a => a.currency === currency.value))
 

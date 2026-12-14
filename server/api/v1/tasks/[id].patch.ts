@@ -16,6 +16,17 @@ export default defineEventHandler(async (event) => {
 
   if (body.longTaskId) await assertLongTaskOwnership(userId, body.longTaskId)
 
+  // A task's project follows its category (see resolveTaskProject), so recompute
+  // it from the merged row whenever either side of that pair is touched — and
+  // only then, so the many `{ done: true }` PATCHes cost no extra query.
+  const mergedProjectId = body.projectId !== undefined || body.categoryId !== undefined
+    ? await resolveTaskProject(
+        userId,
+        (body.categoryId === undefined ? existing.categoryId : body.categoryId) ?? null,
+        body.projectId ?? existing.projectId,
+      )
+    : undefined
+
   // The create schema's month/dueDate refine can't run on a partial body —
   // check the coherence of the merged row instead.
   const { dueDate, done, ...rest } = body
@@ -29,6 +40,8 @@ export default defineEventHandler(async (event) => {
     .update(schema.tasks)
     .set({
       ...rest,
+      // Overrides any projectId the client sent in `rest` with the resolved one.
+      ...(mergedProjectId !== undefined && { projectId: mergedProjectId }),
       ...(dueDate !== undefined && { dueDate: mergedDueDate }),
       // completedAt is server-managed: stamped on the false→true transition,
       // cleared on true→false, untouched otherwise.

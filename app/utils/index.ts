@@ -1,17 +1,44 @@
+import { type CurrencyMeta, currencyDecimals, currencyEpsilon, currencyMeta } from '~~/shared/currencies'
+
 export * from './dates'
 
-const CURRENCY_SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', VES: 'Bs.' }
+// Re-exported so components get them auto-imported like every other ~/utils
+// helper — `shared/` is not part of Nuxt's auto-import scan.
+export { currencyDecimals, currencyEpsilon, isCrypto } from '~~/shared/currencies'
 
-export function formatMoney(amount: number, currency: string, locale = 'en-US') {
-  const formatted = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(amount)
-  return `${CURRENCY_SYMBOLS[currency] ?? currency} ${formatted}`
+function metaOf(currency?: string | null): CurrencyMeta | undefined {
+  return (currencyMeta as Record<string, CurrencyMeta>)[currency ?? '']
 }
 
+export function formatMoney(amount: number, currency: string, locale = 'en-US') {
+  // Always at least 2 decimals so fiat reads as money ("1.50", never "1.5"),
+  // and up to the currency's own precision so a crypto amount isn't rounded
+  // away — Intl drops the trailing zeros between the two, so 0.00042000 BTC
+  // renders "0.00042" while 1.5 BTC still renders "1.50".
+  const formatted = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: Math.max(2, currencyDecimals(currency)),
+  }).format(amount)
+  return `${currencySymbol(currency)} ${formatted}`
+}
+
+// Crypto has no currency symbol, so the ticker itself is the prefix ("BTC 0.5").
 export function currencySymbol(currency?: string | null) {
-  return (currency && CURRENCY_SYMBOLS[currency]) || '$'
+  return metaOf(currency)?.symbol ?? currency ?? '$'
+}
+
+/**
+ * `step` for a `type="number"` amount input. Browsers *reject* a value that
+ * isn't a multiple of the step, so a BTC field left at "0.01" would refuse
+ * 0.0005 — every input bound to an account-denominated amount needs this.
+ */
+export function amountStep(currency?: string | null): string {
+  return currencyEpsilon(currency).toFixed(currencyDecimals(currency))
+}
+
+/** Client-side mirror of the server's `toAmount` rounding, as a number. */
+export function roundToCurrency(value: number, currency?: string | null): number {
+  return Number(value.toFixed(currencyDecimals(currency)))
 }
 
 export function formatPercent(value: number, total: number) {

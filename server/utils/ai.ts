@@ -8,11 +8,19 @@ import type { DigestContext } from './digest'
 // provider points at the same gateway.
 export const OPENCODE_BASE_URL = 'https://opencode.ai/zen/go/v1'
 
-// General-purpose flagship (not the code-specialized "kimi-k2.7-code" variant)
-// on OpenCode Go's OpenAI-compatible model list. Chosen without a direct
-// benchmark for financial-narrative writing specifically — swap this constant
-// if output quality disappoints (e.g. try 'deepseek-v4-pro' or 'kimi-k3').
-const AI_MODEL = 'glm-5.2'
+// The gateway rejects any request without this header (400 MissingSessionID,
+// which chat only surfaces as "Could not finish that response"). It's an
+// opaque routing id: requests sharing one land on the same upstream and reuse
+// its prompt cache. So chat sends its conversation id (every turn shares the
+// growing history), and each one-shot generation below sends a fresh one.
+export const OPENCODE_SESSION_HEADER = 'x-opencode-session'
+
+// GLM's general-purpose flagship on OpenCode Go (successor to glm-5.2, same
+// price), and chat's default too — see chatModels in shared/schemas.ts. Chosen
+// without a direct benchmark for financial-narrative writing specifically —
+// swap this constant if output quality disappoints (e.g. try 'kimi-k3.1-pro'
+// or 'deepseek-v4-pro', the chat picker's other two).
+const AI_MODEL = 'glm-5.3'
 
 // One client per server instance, created lazily on first use (the API key
 // isn't known until a request provides runtimeConfig).
@@ -32,13 +40,29 @@ async function complete(apiKey: string, systemPrompt: string, userContent: strin
   const openai = getClient(apiKey)
   const response = await openai.chat.completions.create({
     model: AI_MODEL,
-    max_tokens: 1024,
+    // The model reasons before it writes, and the reasoning is billed against
+    // this cap too — at 1024 it sometimes spent the whole budget thinking and
+    // returned an empty or mid-sentence digest. The prompts already ask for a
+    // few short paragraphs, so the headroom is for the reasoning.
+    max_tokens: 4096,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userContent },
     ],
-  }, { timeout: REQUEST_TIMEOUT_MS, maxRetries: 1 })
-  return response.choices[0]?.message?.content?.trim() ?? ''
+  }, {
+    timeout: REQUEST_TIMEOUT_MS,
+    maxRetries: 1,
+    headers: { [OPENCODE_SESSION_HEADER]: crypto.randomUUID() },
+  })
+  const choice = response.choices[0]
+  const content = choice?.message?.content?.trim() ?? ''
+  // A cut-off or empty reply has to fail like any other error. Returned, the
+  // callers would cache it and charge it against the daily limit as a finished
+  // generation, and the card would show a blank or half a sentence.
+  if (choice?.finish_reason === 'length' || !content) {
+    throw new Error(`Incomplete AI response (finish_reason: ${choice?.finish_reason}, ${content.length} chars)`)
+  }
+  return content
 }
 
 // Exported for server/utils/aiChat.ts (chat's system prompt is built fresh per
@@ -60,6 +84,10 @@ formatting — that:
 - Is specific and references real numbers from the data, not generic advice.
 - Never invents numbers that aren't in the data, and never combines amounts
   from different currencies into one total — always keep currencies separate.
+- Crypto holdings have already been converted to USD at today's market price
+  and merged into the USD figures, so never convert anything yourself and
+  never treat a USD total as missing a coin. If a "valuedAt" field is present
+  you may note that crypto is valued at market price.
 - If the JSON includes an optional "profile" field (any of: job title,
   income, employment type, marital status, dependents, risk tolerance, or
   free-text goals/concerns the user chose to share), use it to make advice

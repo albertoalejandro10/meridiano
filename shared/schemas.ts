@@ -1,6 +1,10 @@
 import { z } from 'zod'
+import { cryptoCurrencies, fiatCurrencies } from './currencies'
 
-export const currencies = ['USD', 'VES', 'EUR'] as const
+// Fiat + crypto. The catalog (kind, decimals, price feed) lives in
+// `shared/currencies.ts`; this is just the flat list the Zod enums validate
+// against and the pg `currency` enum mirrors.
+export const currencies = [...fiatCurrencies, ...cryptoCurrencies] as const
 export const accountTypes = [
   'CASH',
   'INVESTMENT',
@@ -28,9 +32,9 @@ export function isLiabilityType(type: string): boolean {
 export const transactionTypes = ['INCOME', 'EXPENSE'] as const
 export type TransactionType = (typeof transactionTypes)[number]
 
-// Cadences for scheduled/recurring transactions. Single source of truth —
-// mirrored by the `recurring_cadence` pg enum and reused by the analytics
-// detection heuristic (server/utils/recurring.ts).
+// Cadences the analytics detection heuristic (server/utils/recurring.ts) can
+// spot in transaction history. Monthly bills are monthly by definition and
+// don't store one.
 export const cadences = ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] as const
 export type Cadence = (typeof cadences)[number]
 
@@ -73,9 +77,27 @@ export const transactionSchema = z.object({
   // schema). min(0) not positive(): 0/null both mean "no fee" (delete on update).
   internalFee: z.coerce.number().min(0).max(MAX_AMOUNT).nullish(),
   externalFee: z.coerce.number().min(0).max(MAX_AMOUNT).nullish(),
+  // The monthly bill this transaction pays (null unlinks). The server checks
+  // ownership and that the bill shares the transaction's currency.
+  recurringId: z.uuid().nullish(),
 })
 
 export const transactionUpdateSchema = transactionSchema.partial()
+
+// Batch entry ("catch-up mode"): many plain incomes/expenses on one account,
+// saved all-or-nothing. Fees, bills and transfers keep their own forms.
+export const MAX_BATCH_ROWS = 100
+export const transactionBatchRowSchema = transactionSchema.pick({
+  type: true,
+  amount: true,
+  date: true,
+  description: true,
+  categoryId: true,
+})
+export const transactionBatchSchema = z.object({
+  accountId: z.uuid(),
+  rows: z.array(transactionBatchRowSchema).min(1).max(MAX_BATCH_ROWS),
+})
 
 export const transactionQuerySchema = z.object({
   accountId: z.uuid().optional(),
@@ -231,6 +253,9 @@ export const reconcileSchema = z.object({
   // Defaults to false so a caller that just wants a checkpoint (or that predates
   // the option) never silently writes a transaction.
   applyAdjustment: z.boolean().optional().default(false),
+  // Why the balance is off — free text, same limit as a transaction description
+  // because it is copied onto the adjustment row.
+  note: z.string().trim().max(200).nullish(),
 })
 
 // --- Shopping lists (VES-priced items; USD needed at BCV / Binance P2P rates) ---
@@ -287,10 +312,33 @@ export const taskCategoryIcons = [
 ] as const
 export type TaskCategoryIcon = (typeof taskCategoryIcons)[number]
 
+// Projects are the top level of the tasks page ("Work", "Life", a side
+// project); a category is a topic *inside* one. Same identity options as
+// categories — one curated icon set and one palette keep the pickers consistent.
+const taskProjectFields = {
+  name: z.string().trim().min(1).max(40),
+  icon: z.enum(taskCategoryIcons),
+  color: z.enum(goalColors),
+}
+
+export const taskProjectSchema = z.object({
+  ...taskProjectFields,
+  icon: taskProjectFields.icon.default('i-lucide-folder'),
+  color: taskProjectFields.color.default('sky'),
+})
+
+export const taskProjectUpdateSchema = z.object(taskProjectFields).partial()
+
+// Deleting a project moves what it holds into `moveTo` first — omitted only
+// when the project is already empty (the handler rejects it otherwise).
+export const taskProjectDeleteSchema = z.object({ moveTo: z.uuid().optional() })
+
 const taskCategoryFields = {
   name: z.string().trim().min(1).max(40),
   icon: z.enum(taskCategoryIcons),
   color: z.enum(goalColors),
+  // Required: a topic always lives inside a project.
+  projectId: z.uuid(),
 }
 
 export const taskCategorySchema = z.object({
@@ -305,6 +353,9 @@ const taskFields = {
   title: z.string().trim().min(1).max(120),
   notes: z.string().trim().max(500).nullish(),
   priority: z.enum(taskPriorities),
+  // Required, and overridden by the category's project when one is set — a
+  // categorized task is filed under its category (see resolveTaskProject).
+  projectId: z.uuid(),
   categoryId: z.uuid().nullish(),
   // Optional GTD project link: this monthly task is a next action toward a
   // long task (e.g. "Do 3 English lessons" → "Learn English").
@@ -339,14 +390,21 @@ export const taskCarryOverSchema = z.object({
   toMonth: monthString,
 })
 
-// Long tasks: GTD projects/commitments that outlive a month ("Learn English").
-// Not month-scoped; an optional targetDate is a free deadline, not month-bound.
+// Turning a long task into a monthly one needs a home month to land in — the
+// opposite direction needs no body at all (the due day becomes the horizon).
+export const longTaskConvertSchema = z.object({ month: monthString })
+
+// Long tasks: commitments that outlive a month ("Learn English"). Not
+// month-scoped and deliberately deadline-free — `targetMonth` is a loose
+// horizon ("by the end of December"), never a day the app can hold you to.
 const longTaskFields = {
   title: z.string().trim().min(1).max(120),
   notes: z.string().trim().max(500).nullish(),
   priority: z.enum(taskPriorities),
+  // Same rule as taskFields.projectId: overridden when categoryId is set.
+  projectId: z.uuid(),
   categoryId: z.uuid().nullish(),
-  targetDate: z.coerce.date().nullish(),
+  targetMonth: monthString.nullish(),
   done: z.boolean(),
 }
 
@@ -417,21 +475,23 @@ export const ruleReorderSchema = z.object({
   ids: z.array(z.uuid()).min(1),
 })
 
-// --- Recurring transaction templates (confirm-first — nothing is auto-created) ---
+// --- Monthly bills (a checklist — nothing is auto-created) ---
 const recurringFields = {
   accountId: z.uuid(),
   categoryId: z.uuid().nullish(),
   type: z.enum(transactionTypes),
-  // Optional *estimate* only: it prefills the review form and feeds the
-  // forecast. Real bills drift, so the charged figure is whatever the user
-  // types when confirming an occurrence.
+  // Optional *estimate* only: it prefills the Pay form until the bill has a
+  // real payment, after which the last paid amount wins (prices drift).
   amount: z.coerce.number().positive().max(MAX_AMOUNT).nullish(),
-  // Required (unlike transactions): it's the template's display name and what
+  // Required (unlike transactions): it's the bill's display name and what
   // categorization rules match against when no category is set.
   description: z.string().trim().min(1).max(200),
-  cadence: z.enum(cadences),
+  // Read at month granularity — the bill applies from startDate's month
+  // through endDate's.
   startDate: z.coerce.date(),
-  endDate: z.coerce.date().nullish(),
+  // A cleared <input type="date"> is '' — coercing that yields an Invalid
+  // Date, so treat it as "no end date" before coercion.
+  endDate: z.preprocess(v => (v === '' ? null : v), z.coerce.date().nullish()),
   enabled: z.boolean(),
 }
 
@@ -445,30 +505,9 @@ export const recurringSchema = z.object({
 
 export const recurringUpdateSchema = z.object(recurringFields).partial()
 
-// How the user answered a due occurrence (mirrors the pg enum).
-export const occurrenceStatuses = ['PAID', 'SKIPPED'] as const
-export type OccurrenceStatus = (typeof occurrenceStatuses)[number]
-
-// One answered occurrence, identified by its template + derived due date (the
-// pair is unique in the DB, so re-submitting a review is a no-op).
-const recurringConfirmItem = z.object({
-  recurringId: z.uuid(),
-  dueDate: z.coerce.date(),
-  status: z.enum(occurrenceStatuses),
-  // PAID only. `date` defaults to the due date server-side when omitted (the
-  // bill's due day and the day it was actually paid often differ).
-  amount: z.coerce.number().positive().max(MAX_AMOUNT).nullish(),
-  date: z.coerce.date().nullish(),
-  categoryId: z.uuid().nullish(),
-  note: z.string().trim().max(200).nullish(),
-}).refine(d => d.status !== 'PAID' || (d.amount != null && d.amount > 0), {
-  message: 'An amount is required to mark an occurrence as paid',
-  path: ['amount'],
-})
-
-// Batched: the review screen answers every pending occurrence in one submit.
-export const recurringConfirmSchema = z.object({
-  items: z.array(recurringConfirmItem).min(1).max(50),
+// Which transactions could be linked to a bill as its payment for a month.
+export const recurringCandidatesQuerySchema = z.object({
+  month: monthString,
 })
 
 // --- AI financial digest (one-shot narrative over the analytics data above) ---
@@ -516,12 +555,29 @@ export const aiGoalCoachingSchema = z.object({
 
 // --- AI conversational chat (Phase 4 — see docs/AI_FEATURES.md) ---
 // Curated subset of OpenCode Go's model catalog offered in the chat model
-// picker — same gateway as the one-shot generators in server/utils/ai.ts.
-// 'glm-5.2' is the model already used there; the other two are the alternates
-// named in that file's comment as untested-but-available swaps.
-export const chatModels = ['glm-5.2', 'deepseek-v4-pro', 'kimi-k3'] as const
+// picker — same gateway as the one-shot generators in server/utils/ai.ts. The
+// newest flagship of each open-weight family on the subscription, all served
+// over chat-completions (the only API the app's clients speak) with tool
+// calling. The catalog also lists GPT/Gemini/Grok/Claude: those aren't on the
+// subscription, and they're responses/messages-API models anyway. 'glm-5.3' is
+// also the model the one-shot generators use.
+export const chatModels = ['glm-5.3', 'kimi-k3.1-pro', 'deepseek-v4-pro'] as const
 export type ChatModel = (typeof chatModels)[number]
-export const DEFAULT_CHAT_MODEL: ChatModel = 'glm-5.2'
+export const DEFAULT_CHAT_MODEL: ChatModel = 'glm-5.3'
+
+// A conversation keeps the model it was started on (chat_conversations.model is
+// free text), so an id that drops off the list above maps to its successor
+// here — older chats upgrade with the list instead of pinning a model the
+// gateway may retire. Anything unrecognised falls back to the default.
+const retiredChatModels: Record<string, ChatModel> = {
+  'glm-5.2': 'glm-5.3',
+  'kimi-k3': 'kimi-k3.1-pro',
+}
+
+export function resolveChatModel(stored: string): ChatModel {
+  if ((chatModels as readonly string[]).includes(stored)) return stored as ChatModel
+  return retiredChatModels[stored] ?? DEFAULT_CHAT_MODEL
+}
 
 export const aiChatCreateConversationSchema = z.object({
   model: z.enum(chatModels).default(DEFAULT_CHAT_MODEL),
@@ -591,6 +647,16 @@ export const userProfileSchema = z.object({
 // bounds a malformed file without constraining any real personal dataset.
 export const MAX_BACKUP_ROWS = 20_000
 
+// Exports taken before the stablecoins were retired carry USDT/USDC/DAI/USD1.
+// They were $1 by construction, so they restore as plain USD — the same 1:1
+// conversion migration 0025 applied to the rows already in the database.
+// Without this, every pre-change backup fails validation on restore.
+const LEGACY_USD_CODES = new Set(['USDT', 'USDC', 'DAI', 'USD1'])
+const backupCurrency = z.preprocess(
+  v => (typeof v === 'string' && LEGACY_USD_CODES.has(v) ? 'USD' : v),
+  z.enum(currencies),
+)
+
 const backupUuid = z.uuid()
 const backupNumericStr = z.string().regex(/^-?\d+(\.\d+)?$/, 'Invalid number')
 const backupDateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date')
@@ -600,7 +666,7 @@ const backupAccountSchema = z.object({
   id: backupUuid,
   name: z.string(),
   type: z.enum(accountTypes),
-  currency: z.enum(currencies),
+  currency: backupCurrency,
   initialBalance: backupNumericStr,
   archived: z.boolean(),
   createdAt: backupTimestamp,
@@ -621,7 +687,7 @@ const backupTransactionSchema = z.object({
   categoryId: backupUuid.nullish(),
   type: z.enum(transactionTypes),
   amount: backupNumericStr,
-  currency: z.enum(currencies),
+  currency: backupCurrency,
   date: backupDateStr,
   description: z.string().nullish(),
   transferId: backupUuid.nullish(),
@@ -636,7 +702,7 @@ const backupGoalSchema = z.object({
   id: backupUuid,
   name: z.string(),
   targetAmount: backupNumericStr,
-  currency: z.enum(currencies),
+  currency: backupCurrency,
   startDate: backupDateStr,
   targetDate: backupDateStr.nullish(),
   icon: z.string().nullish(),
@@ -653,14 +719,14 @@ const backupGoalAccountSchema = z.object({
 const backupBudgetSchema = z.object({
   id: backupUuid,
   categoryId: backupUuid,
-  currency: z.enum(currencies),
+  currency: backupCurrency,
   amount: backupNumericStr,
   createdAt: backupTimestamp,
   updatedAt: backupTimestamp,
 })
 
 const backupBudgetIncomeSchema = z.object({
-  currency: z.enum(currencies),
+  currency: backupCurrency,
   amount: backupNumericStr,
   updatedAt: backupTimestamp,
 })
@@ -686,7 +752,7 @@ const backupShoppingListItemSchema = z.object({
   updatedAt: backupTimestamp,
 })
 
-const backupTaskCategorySchema = z.object({
+const backupTaskProjectSchema = z.object({
   id: backupUuid,
   name: z.string(),
   icon: z.string().nullish(),
@@ -695,21 +761,48 @@ const backupTaskCategorySchema = z.object({
   updatedAt: backupTimestamp,
 })
 
+// Projects were called "areas" before they became required, so files exported
+// back then carry `areaId` (and no project at all on rows that predate even
+// that). Each row schema accepts the old name and normalises it away, leaving
+// the importer one nullable `projectId` to resolve against its fallback project.
+const legacyAreaId = backupUuid.nullish()
+
+const backupTaskCategorySchema = z.object({
+  id: backupUuid,
+  projectId: backupUuid.nullish(),
+  areaId: legacyAreaId,
+  name: z.string(),
+  icon: z.string().nullish(),
+  color: z.string().nullish(),
+  createdAt: backupTimestamp,
+  updatedAt: backupTimestamp,
+}).transform(({ areaId, ...row }) => ({ ...row, projectId: row.projectId ?? areaId ?? null }))
+
 const backupLongTaskSchema = z.object({
   id: backupUuid,
+  projectId: backupUuid.nullish(),
+  areaId: legacyAreaId,
   categoryId: backupUuid.nullish(),
   title: z.string(),
   notes: z.string().nullish(),
   priority: z.enum(taskPriorities),
+  targetMonth: monthString.nullish(),
+  // Legacy exact deadline — kept only to derive the month it fell in.
   targetDate: backupDateStr.nullish(),
   done: z.boolean(),
   completedAt: backupTimestamp.nullish(),
   createdAt: backupTimestamp,
   updatedAt: backupTimestamp,
-})
+}).transform(({ areaId, targetDate, ...row }) => ({
+  ...row,
+  projectId: row.projectId ?? areaId ?? null,
+  targetMonth: row.targetMonth ?? targetDate?.slice(0, 7) ?? null,
+}))
 
 const backupTaskSchema = z.object({
   id: backupUuid,
+  projectId: backupUuid.nullish(),
+  areaId: legacyAreaId,
   categoryId: backupUuid.nullish(),
   longTaskId: backupUuid.nullish(),
   title: z.string(),
@@ -722,7 +815,7 @@ const backupTaskSchema = z.object({
   carriedFromMonth: monthString.nullish(),
   createdAt: backupTimestamp,
   updatedAt: backupTimestamp,
-})
+}).transform(({ areaId, ...row }) => ({ ...row, projectId: row.projectId ?? areaId ?? null }))
 
 const backupNoteSchema = z.object({
   id: backupUuid,
@@ -751,7 +844,8 @@ const backupRecurringTransactionSchema = z.object({
   type: z.enum(transactionTypes),
   amount: backupNumericStr.nullish(),
   description: z.string(),
-  cadence: z.enum(cadences),
+  // Backups from before bills went monthly-only carry it; ignored on import.
+  cadence: z.enum(cadences).optional(),
   startDate: backupDateStr,
   endDate: backupDateStr.nullish(),
   enabled: z.boolean(),
@@ -759,21 +853,13 @@ const backupRecurringTransactionSchema = z.object({
   updatedAt: backupTimestamp,
 })
 
-const backupRecurringOccurrenceSchema = z.object({
-  id: backupUuid,
-  recurringId: backupUuid,
-  dueDate: backupDateStr,
-  status: z.enum(occurrenceStatuses),
-  transactionId: backupUuid.nullish(),
-  note: z.string().nullish(),
-  createdAt: backupTimestamp,
-})
-
 const backupAccountReconciliationSchema = z.object({
   id: backupUuid,
   accountId: backupUuid,
   statedBalance: backupNumericStr,
   date: backupDateStr,
+  // Absent in backups made before reconciliation notes existed.
+  note: z.string().max(200).nullish(),
   createdAt: backupTimestamp,
 })
 
@@ -781,7 +867,7 @@ const backupProfileSchema = z.object({
   name: z.string().trim().min(1).max(60).nullish(),
   jobTitle: z.string().trim().min(1).max(100).nullish(),
   income: backupNumericStr.nullish(),
-  incomeCurrency: z.enum(currencies).nullish(),
+  incomeCurrency: backupCurrency.nullish(),
   employmentType: z.enum(employmentTypes).nullish(),
   maritalStatus: z.enum(maritalStatuses).nullish(),
   dependents: z.number().int().min(0).max(50).nullish(),
@@ -801,13 +887,21 @@ export const backupImportSchema = z.object({
   budgetIncomes: z.array(backupBudgetIncomeSchema).max(MAX_BACKUP_ROWS),
   shoppingLists: z.array(backupShoppingListSchema).max(MAX_BACKUP_ROWS),
   shoppingListItems: z.array(backupShoppingListItemSchema).max(MAX_BACKUP_ROWS),
+  // Defaulted (unlike its siblings) because backups exported before task
+  // projects existed have neither key — without it they'd fail to import.
+  // `taskAreas` is the pre-rename name of the same table; the importer reads
+  // whichever one the file carries.
+  taskProjects: z.array(backupTaskProjectSchema).max(MAX_BACKUP_ROWS).default([]),
+  taskAreas: z.array(backupTaskProjectSchema).max(MAX_BACKUP_ROWS).default([]),
   taskCategories: z.array(backupTaskCategorySchema).max(MAX_BACKUP_ROWS),
   longTasks: z.array(backupLongTaskSchema).max(MAX_BACKUP_ROWS),
   tasks: z.array(backupTaskSchema).max(MAX_BACKUP_ROWS),
   notes: z.array(backupNoteSchema).max(MAX_BACKUP_ROWS),
   transactionRules: z.array(backupTransactionRuleSchema).max(MAX_BACKUP_ROWS),
   recurringTransactions: z.array(backupRecurringTransactionSchema).max(MAX_BACKUP_ROWS),
-  recurringOccurrences: z.array(backupRecurringOccurrenceSchema).max(MAX_BACKUP_ROWS),
+  // Retired answer log (Paid/Skipped). Older backups carry it; the paid
+  // history it described lives on transactions.recurringId, so it's ignored.
+  recurringOccurrences: z.array(z.unknown()).max(MAX_BACKUP_ROWS).optional(),
   accountReconciliations: z.array(backupAccountReconciliationSchema).max(MAX_BACKUP_ROWS),
 })
 
@@ -837,6 +931,8 @@ export type BudgetInput = z.infer<typeof budgetSchema>
 export type BudgetIncomeInput = z.infer<typeof budgetIncomeSchema>
 export type AccountInput = z.infer<typeof accountSchema>
 export type TransactionInput = z.infer<typeof transactionSchema>
+export type TransactionBatchInput = z.infer<typeof transactionBatchSchema>
+export type TransactionBatchRow = z.infer<typeof transactionBatchRowSchema>
 export type CategoryInput = z.infer<typeof categorySchema>
 export type RegisterInput = z.infer<typeof registerSchema>
 export type LoginInput = z.infer<typeof loginSchema>
@@ -848,14 +944,13 @@ export type ReconcileInput = z.infer<typeof reconcileSchema>
 export type ShoppingListInput = z.infer<typeof shoppingListSchema>
 export type ShoppingListItemInput = z.infer<typeof shoppingListItemSchema>
 export type TaskInput = z.infer<typeof taskSchema>
+export type TaskProjectInput = z.infer<typeof taskProjectSchema>
 export type TaskCategoryInput = z.infer<typeof taskCategorySchema>
 export type TaskCarryOverInput = z.infer<typeof taskCarryOverSchema>
 export type LongTaskInput = z.infer<typeof longTaskSchema>
 export type NoteInput = z.infer<typeof noteSchema>
 export type TransactionRuleInput = z.infer<typeof transactionRuleSchema>
 export type RecurringInput = z.infer<typeof recurringSchema>
-export type RecurringConfirmInput = z.infer<typeof recurringConfirmSchema>
-export type RecurringConfirmItem = z.infer<typeof recurringConfirmItem>
 export type BackupImportInput = z.infer<typeof backupImportSchema>
 export type UserProfileInput = z.infer<typeof userProfileSchema>
 export type AiDigestInput = z.infer<typeof aiDigestSchema>

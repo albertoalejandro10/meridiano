@@ -15,11 +15,11 @@ export default defineEventHandler(async (event) => {
       userId,
       categoryId: body.categoryId,
       currency: body.currency,
-      amount: toAmount(body.amount),
+      amount: toAmount(body.amount, body.currency),
     })
     .onConflictDoUpdate({
       target: [schema.budgets.userId, schema.budgets.categoryId, schema.budgets.currency],
-      set: { amount: toAmount(body.amount) },
+      set: { amount: toAmount(body.amount, body.currency) },
     })
     .returning()
 

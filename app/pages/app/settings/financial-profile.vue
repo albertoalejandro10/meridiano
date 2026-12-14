@@ -15,6 +15,7 @@ type Currency = (typeof currencies)[number]
 definePageMeta({ layout: 'dashboard' })
 
 const { t } = useI18n()
+const currencyOptions = useCurrencyOptions()
 
 useSeoMeta({ title: () => t('settings.financialProfile.title') })
 
@@ -116,14 +117,14 @@ async function onSubmit() {
                 <UInput
                   v-model.number="state.income"
                   type="number"
-                  step="0.01"
+                  :step="amountStep(state.incomeCurrency)"
                   min="0"
                   :placeholder="$t('settings.financialProfile.incomePlaceholder')"
                   class="w-full"
                 />
               </UFormField>
               <UFormField :label="$t('common.currency')" name="incomeCurrency">
-                <USelect v-model="state.incomeCurrency" :items="[...currencies]" class="w-full" :disabled="!state.income" />
+                <USelect v-model="state.incomeCurrency" :items="currencyOptions" value-key="value" class="w-full" :disabled="!state.income" />
               </UFormField>
             </div>
           </div>

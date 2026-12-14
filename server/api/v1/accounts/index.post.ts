@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
 
   const [account] = await db
     .insert(schema.accounts)
-    .values({ ...body, initialBalance: toAmount(body.initialBalance), userId })
+    .values({ ...body, initialBalance: toAmount(body.initialBalance, body.currency), userId })
     .returning()
   return account
 })

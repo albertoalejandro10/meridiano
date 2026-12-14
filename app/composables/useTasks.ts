@@ -10,6 +10,13 @@ export function useTasks(month: Ref<string>) {
   })
 }
 
+export function useTaskProjects() {
+  return useFetch('/api/v1/task-projects', {
+    key: 'task-projects',
+    default: () => [],
+  })
+}
+
 export function useTaskCategories() {
   return useFetch('/api/v1/task-categories', {
     key: 'task-categories',

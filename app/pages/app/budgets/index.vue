@@ -9,7 +9,7 @@ useSeoMeta({ title: () => t('budgets.title') })
 
 const budgetsStore = useBudgetsStore()
 const { budgets, incomes } = storeToRefs(budgetsStore)
-const { accounts } = storeToRefs(useAccountsStore())
+const { accounts } = useValuedAccounts()
 
 // Two ways to read the same allocations: per-category limits, or envelopes
 // distributing an expected income. A cookie so the choice survives reloads
@@ -21,26 +21,13 @@ const modeItems = computed(() => [
 ])
 
 // Same rule as everywhere: amounts in different currencies are never summed —
-// the page is scoped to one currency. Account currencies (usage-ordered) come
-// first; budget/income-only currencies are appended so nothing set is hidden.
-const presentCurrencies = computed(() => {
-  const counts = new Map<string, number>()
-  for (const a of accounts.value) {
-    if (!a.archived) counts.set(a.currency, (counts.get(a.currency) ?? 0) + 1)
-  }
-  const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-  for (const b of budgets.value) if (!ordered.includes(b.currency)) ordered.push(b.currency)
-  for (const i of incomes.value) if (!ordered.includes(i.currency)) ordered.push(i.currency)
-  return ordered
-})
-const currencyOverride = ref<string>()
-const currency = computed({
-  get: () => (currencyOverride.value && presentCurrencies.value.includes(currencyOverride.value)
-    ? currencyOverride.value
-    : presentCurrencies.value[0] ?? 'USD'),
-  set: (value: string) => { currencyOverride.value = value },
-})
-const currencyItems = computed(() => presentCurrencies.value.map(c => ({ label: c, value: c })))
+// the page is scoped to one currency. Account currencies (usage-ordered, and
+// valued, so crypto lands in USD) come first; budget/income-only currencies are
+// appended so a budget denominated in something you don't hold stays reachable.
+const { currencies: presentCurrencies, currency, items: currencyItems } = useCurrencyTabs(
+  accounts,
+  () => [...budgets.value, ...incomes.value],
+)
 
 // Limits recur monthly; the stepper only moves which month's spending is
 // compared against them (same stepper as the analytics breakdown).
@@ -64,30 +51,26 @@ const spentByCategory = computed(() => {
   return map
 })
 
-// --- Committed: tracked recurring bills this month that haven't landed yet ---
+// --- Committed: monthly bills not yet paid this month ---
 // A limit with most of it already promised to the internet bill isn't really
-// "spare". Sourced from the recurring store (pending answers + upcoming due
-// dates), never from a new endpoint.
-const { pending, upcoming } = storeToRefs(useRecurringStore())
+// "spare". Sourced from the recurring store, never from a new endpoint.
+const { unpaidThisMonth } = storeToRefs(useRecurringStore())
 
 const isCurrentMonth = computed(() => month.value === currentMonth)
 
 // Only for the current month: a past month's bills either landed (and are in
-// `spent`) or were skipped, so a forecast there would be fiction.
+// `spent`) or didn't, so a forecast there would be fiction.
 const committedItems = computed(() => {
   if (!isCurrentMonth.value) return []
-  return [...pending.value, ...upcoming.value].filter(item =>
-    item.type === 'EXPENSE'
-    && item.currency === currency.value
-    && item.dueDate.startsWith(month.value))
+  return unpaidThisMonth.value.filter(({ bill }) =>
+    bill.type === 'EXPENSE' && bill.account.currency === currency.value)
 })
 
 const committedByCategory = computed(() => {
   const map = new Map<string, number>()
-  for (const item of committedItems.value) {
-    const amount = item.lastPaidAmount ?? item.estimate
-    if (amount == null || !item.categoryId) continue
-    map.set(item.categoryId, (map.get(item.categoryId) ?? 0) + amount)
+  for (const { bill, status } of committedItems.value) {
+    if (status.expected == null || !bill.categoryId) continue
+    map.set(bill.categoryId, (map.get(bill.categoryId) ?? 0) + status.expected)
   }
   return map
 })
@@ -95,7 +78,7 @@ const committedByCategory = computed(() => {
 // Bills we can't price yet (no estimate, never paid) — flagged so the committed
 // figure never reads as complete when it isn't.
 const uncommittable = computed(() =>
-  committedItems.value.filter(item => (item.lastPaidAmount ?? item.estimate) == null))
+  committedItems.value.filter(({ status }) => status.expected == null))
 
 // One row per budget in the active currency. Colors are assigned by allocation
 // size (top 8 palette slots, then gray) so the envelope bar and row dots match.

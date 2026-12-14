@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
   // The FK alone would accept another user's ids — scope both explicitly.
   const account = await db.query.accounts.findFirst({
     where: (a, { and, eq }) => and(eq(a.id, body.accountId), eq(a.userId, userId)),
-    columns: { id: true },
+    columns: { id: true, currency: true },
   })
   if (!account) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
   if (body.categoryId) await requireOwnCategory(userId, body.categoryId)
@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
       ...body,
       userId,
       // Optional estimate — null means "ask me every time, I have no guess".
-      amount: body.amount == null ? null : toAmount(body.amount),
+      amount: body.amount == null ? null : toAmount(body.amount, account.currency),
       startDate: toDateStr(body.startDate),
       endDate: body.endDate ? toDateStr(body.endDate) : null,
     })

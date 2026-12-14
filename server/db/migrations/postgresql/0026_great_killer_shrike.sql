@@ -1,0 +1,1 @@
+ALTER TABLE "account_reconciliations" ADD COLUMN "note" text;

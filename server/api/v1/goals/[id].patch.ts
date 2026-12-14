@@ -8,9 +8,22 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedBody(event, goalUpdateSchema.parse)
 
   const { targetAmount, startDate, targetDate, accountIds, ...rest } = body
+
+  // Target is rounded to its currency's precision; a partial update may not
+  // carry one, so fall back to the currency already on the goal.
+  let currency = rest.currency
+  if (targetAmount !== undefined && !currency) {
+    const current = await db.query.goals.findFirst({
+      columns: { currency: true },
+      where: (g, { and, eq }) => and(eq(g.id, id), eq(g.userId, userId)),
+    })
+    if (!current) throw createError({ statusCode: 404, statusMessage: 'Goal not found' })
+    currency = current.currency
+  }
+
   const data = {
     ...rest,
-    ...(targetAmount !== undefined && { targetAmount: toAmount(targetAmount) }),
+    ...(targetAmount !== undefined && { targetAmount: toAmount(targetAmount, currency!) }),
     ...(startDate !== undefined && { startDate: toDateStr(startDate) }),
     ...(targetDate !== undefined && { targetDate: targetDate === null ? null : toDateStr(targetDate) }),
   }

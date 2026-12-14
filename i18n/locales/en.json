@@ -51,7 +51,7 @@
     "transactions": "Transactions",
     "analytics": "Analytics",
     "accounts": "Accounts",
-    "recurring": "Recurring",
+    "recurring": "Monthly bills",
     "budgets": "Budgets",
     "goals": "Goals",
     "planning": "Planning",
@@ -87,6 +87,12 @@
     "CREDIT_CARD": "Credit Card",
     "LOAN": "Loan",
     "OTHER_LIABILITY": "Other Liability"
+  },
+  "currencies": {
+    "groups": {
+      "fiat": "Currencies",
+      "crypto": "Crypto"
+    }
   },
   "categories": {
     "defaults": {
@@ -249,6 +255,7 @@
   "accounts": {
     "title": "Accounts",
     "subtitle": "Everything you own and owe, at a glance",
+    "valuedAtSpot": "Crypto valued at market price · {when}",
     "assets": "Assets",
     "liabilities": "Liabilities",
     "debts": "Debts",
@@ -328,7 +335,11 @@
       "adjustPreviewIncome": "Adds an income of {amount} on {date} so the balance matches.",
       "adjustPreviewExpense": "Adds an expense of {amount} on {date} so the balance matches.",
       "submit": "Save checkpoint",
-      "submitAdjust": "Save and correct"
+      "submitAdjust": "Save and correct",
+      "reason": "Reason",
+      "reasonPlaceholder": "Months of history never registered, bank interest…",
+      "reasonHint": "Also used as the adjustment's description.",
+      "enterMissing": "Enter missing transactions"
     },
     "detail": {
       "notFound": "Account not found",
@@ -405,15 +416,41 @@
       "noCategory": "No category",
       "netAfterFee": "Net received after fees: {amount}",
       "totalWithFee": "Total with fees: {amount}"
+    },
+    "batch": {
+      "action": "Add several",
+      "title": "Add transactions",
+      "titleNamed": "Add transactions to {name}",
+      "intro": "One row per transaction. Enter moves to the next row; ⌘/Ctrl+Enter saves them all.",
+      "toggleType": "Switch between expense and income",
+      "addRow": "Add row",
+      "removeRow": "Remove row",
+      "suggested": "{category} · auto",
+      "rowCount": "No rows yet | {count} row | {count} rows",
+      "projectedBalance": "Balance after saving",
+      "projectedOwed": "Owed after saving",
+      "remainingGap": "Gap still to explain",
+      "gapClosed": "Gap closed — save, then reconcile again to confirm.",
+      "tooMany": "Up to {max} rows per batch — save these and continue in a new one.",
+      "draftTitle": "{count} unsaved row from last time | {count} unsaved rows from last time",
+      "restore": "Restore",
+      "discard": "Discard",
+      "submit": "Add transactions | Add {count} transaction | Add {count} transactions",
+      "toasts": {
+        "saved": "Transaction added | {count} transaction added | {count} transactions added"
+      }
     }
   },
   "transfers": {
     "toasts": {
       "complete": "Transfer complete",
-      "failed": "Transfer failed"
+      "failed": "Transfer failed",
+      "updated": "Transfer updated",
+      "loadFailed": "Couldn't load transfer"
     },
     "modal": {
       "title": "New transfer",
+      "editTitle": "Edit transfer",
       "from": "From",
       "to": "To",
       "source": "Source",
@@ -723,78 +760,85 @@
     }
   },
   "recurring": {
-    "title": "Recurring payments",
-    "subtitle": "Bills you pay on a rhythm. The app asks whether each one was paid — it never invents a charge.",
-    "new": "New recurring payment",
-    "tracked": "Tracked payments",
-    "paused": "Paused",
+    "title": "Monthly bills",
+    "subtitle": "What you pay every month. Tap Pay to record it with the usual transaction form — the amount is filled in from last time.",
+    "new": "New bill",
+    "prevMonth": "Previous month",
+    "nextMonth": "Next month",
+    "thisMonth": "This month",
+    "toPay": "To pay",
+    "paid": "Paid",
+    "pay": "Pay",
+    "payAgain": "Add another payment",
+    "unlink": "Unlink payment",
     "pause": "Pause",
     "resume": "Resume",
-    "until": "until {date}",
-    "noEstimate": "No estimate",
-    "empty": "No recurring payments tracked yet",
-    "emptyHint": "Add the bills you pay on a rhythm — internet, gym, rent — and each time one comes due the app will ask whether you paid it, and for how much.",
-    "pendingBanner": "{count} recurring payment needs review | {count} recurring payments need review",
-    "pendingBannerHint": "Tell the app whether each one was paid, and for how much.",
-    "bannerAction": "Review",
-    "modal": {
-      "newTitle": "New recurring payment",
-      "editTitle": "Edit recurring payment",
-      "description": "Nothing is recorded automatically — you will be asked each time it comes due.",
-      "name": "Name",
-      "nameHelp": "Used as the transaction description when you confirm a payment.",
-      "namePlaceholder": "Internet, Gym, Tennis…",
-      "account": "Account",
-      "cadence": "Repeats",
-      "estimate": "Estimated amount",
-      "estimateHelp": "Optional. Just a starting point for the review form — you confirm the real amount each time.",
-      "estimatePlaceholder": "Leave empty if it varies a lot",
-      "startDate": "First due date",
-      "startDateHelp": "Every later due date is counted from here.",
-      "endDate": "Ends on",
-      "endDateHelp": "Optional.",
-      "enabled": "Active",
-      "enabledHelp": "Pausing stops it coming due; your answered history is kept."
-    },
-    "review": {
-      "title": "Did you pay these?",
-      "description": "Answer what you remember and leave the rest — unanswered payments stay in the queue.",
-      "paid": "I paid it",
-      "skipped": "Didn't pay",
-      "paidOn": "Paid on",
-      "lastPaid": "Last time: {amount}",
-      "amountRequired": "Enter the amount you paid",
-      "note": "What happened?",
-      "noteHelp": "Optional — so the gap makes sense months from now.",
-      "notePlaceholder": "My family paid it, cancelled, waived…",
-      "markAllPaid": "Mark all as paid",
-      "skipAll": "Mark all as not paid",
-      "action": "Save {count} answer | Save {count} answers"
-    },
-    "forecast": {
-      "monthlyTotal": "Expected per month",
-      "nextUp": "Coming up",
-      "missingEstimate": "{count} payment has no estimate yet | {count} payments have no estimate yet"
+    "pausedCount": "{count} paused bill | {count} paused bills",
+    "archivedAccount": "Archived account",
+    "noAmount": "No amount yet",
+    "lastMonth": "as in {month}",
+    "paidOn": "Paid {date}",
+    "payments": "{count} payment | {count} payments",
+    "paying": "Paying: {description}",
+    "lastPaidOn": "Last paid {amount} on {date}",
+    "noneThisMonth": "No bills apply to this month.",
+    "empty": "No monthly bills yet",
+    "emptyHint": "Add what you pay every month — internet, gym, rent — and check them off as you pay them. Amounts can change every month; the last payment is always the starting point.",
+    "summary": {
+      "progress": "{paid} of {total} paid",
+      "allPaid": "All paid",
+      "paid": "Paid this month",
+      "remaining": "Still to pay (estimated)",
+      "withoutAmount": "{count} bill has no amount to estimate from | {count} bills have no amount to estimate from"
     },
     "history": {
-      "title": "Answered",
-      "undo": "Undo"
+      "title": "Price history",
+      "toggle": "Show price history"
+    },
+    "link": {
+      "action": "Link existing transaction",
+      "title": "Link a transaction",
+      "description": "Pick the transactions that paid “{description}” in {month} — select several if you paid it in parts.",
+      "empty": "No unlinked transactions in this currency around that month.",
+      "noDescription": "No description",
+      "likely": "Likely match",
+      "alreadyLinked": "Already linked this month: {amount} ({count} payment) | Already linked this month: {amount} ({count} payments)",
+      "selected": "{count} selected · {amount} | {count} selected · {amount}",
+      "submit": "Link | Link {count} | Link {count}"
+    },
+    "modal": {
+      "newTitle": "New monthly bill",
+      "editTitle": "Edit monthly bill",
+      "description": "Nothing is recorded automatically — you pay it from the list each month.",
+      "name": "Name",
+      "nameHelp": "Used as the transaction description when you pay it.",
+      "namePlaceholder": "Internet, Gym, Tennis…",
+      "account": "Account",
+      "accountHelp": "Prefilled when paying — any account in the same currency works.",
+      "estimate": "Estimated amount",
+      "estimateHelp": "Optional. Only used until the first payment — after that, the last amount paid is the starting point.",
+      "estimatePlaceholder": "Leave empty if it varies a lot",
+      "startDate": "Active from",
+      "startDateHelp": "Shows up from this month on. The day is used when paying a past month.",
+      "endDate": "Until",
+      "endDateHelp": "Optional.",
+      "enabled": "Active",
+      "enabledHelp": "Pausing hides it from the list; its payment history is kept."
     },
     "confirmDelete": {
-      "title": "Delete recurring payment?",
-      "message": "“{description}” will stop coming due. The transactions it already created are kept."
+      "title": "Delete monthly bill?",
+      "message": "“{description}” will leave the list. Its payments are kept as ordinary transactions."
     },
-    "confirmUndo": {
-      "title": "Undo this answer?",
-      "message": "“{description}” will go back to needing review.",
-      "messagePaid": "The transaction created for “{description}” will be deleted and it will go back to needing review."
+    "confirmUnlink": {
+      "title": "Unlink this payment?",
+      "message": "The transaction stays, but it will no longer count as a payment of “{description}”."
     },
     "toasts": {
-      "created": "Recurring payment created",
-      "updated": "Recurring payment updated",
-      "deleted": "Recurring payment deleted",
-      "confirmed": "{created} paid · {skipped} skipped",
-      "undone": "Answer undone"
+      "created": "Bill created",
+      "updated": "Bill updated",
+      "deleted": "Bill deleted",
+      "linked": "Payment linked | {count} payments linked",
+      "unlinked": "Payment unlinked"
     }
   },
   "shoppingLists": {
@@ -880,7 +924,6 @@
     "prevMonth": "Previous month",
     "nextMonth": "Next month",
     "currentMonth": "Today",
-    "uncategorized": "Uncategorized",
     "toggleDone": "Mark as done",
     "taskActions": "Task actions",
     "carriedFrom": "from {month}",
@@ -891,6 +934,56 @@
       "MEDIUM": "Medium",
       "LOW": "Low"
     },
+    "projects": {
+      "title": "Projects",
+      "description": "The top level of your tasks — Work, Life, a side project. Every task lives in one; categories are the topics inside.",
+      "manageButton": "Projects",
+      "new": "New project",
+      "empty": "No projects yet — create one like Work or Life to keep those tasks apart.",
+      "namePlaceholder": "e.g. Work",
+      "categoryCount": "{count} category | {count} categories",
+      "lastOne": "Your last project can't be deleted — its tasks would have nowhere to live.",
+      "firstRun": {
+        "title": "Start with a project",
+        "description": "Projects keep separate parts of your life apart — Work, Life, a side project. Tasks and categories live inside one."
+      },
+      "confirmDelete": {
+        "title": "Delete project",
+        "message": "\"{name}\" still holds things. Choose where they should go — nothing is deleted with the project.",
+        "empty": "Delete \"{name}\"? It's empty, so nothing else changes.",
+        "categories": "{count} category | {count} categories",
+        "longTasks": "{count} long-term task | {count} long-term tasks",
+        "moveTo": "Move everything to",
+        "action": "Move & delete"
+      },
+      "toasts": {
+        "created": "Project created",
+        "updated": "Project updated",
+        "deleted": "Project deleted"
+      }
+    },
+    "filters": {
+      "searchPlaceholder": "Search tasks…",
+      "hideCompleted": "Hide completed",
+      "clear": "Clear filters",
+      "noMatches": "No tasks match these filters."
+    },
+    "convert": {
+      "toLong": "Make it long-term",
+      "toMonthly": "Make it a task in {month}",
+      "confirmToLong": {
+        "title": "Make it long-term",
+        "message": "\"{title}\" is linked to a long-term task as a next action. Making it long-term itself will remove that link."
+      },
+      "confirmToMonthly": {
+        "title": "Make it a monthly task",
+        "message": "{count} monthly task links to this one and will be unlinked. It stays where it is. | {count} monthly tasks link to this one and will be unlinked. They stay where they are."
+      },
+      "toasts": {
+        "toLong": "Now a long-term task",
+        "toMonthly": "Now a monthly task"
+      }
+    },
     "modal": {
       "newTitle": "New task",
       "editTitle": "Edit task",
@@ -900,6 +993,8 @@
       "priority": "Priority",
       "dueDate": "Due date",
       "category": "Category",
+      "project": "Project",
+      "manageProjects": "Manage projects",
       "noCategory": "No category",
       "manageCategories": "Manage categories",
       "longTask": "Long-term task",
@@ -912,6 +1007,7 @@
       "new": "New category",
       "empty": "No categories yet — create topics like Home, Health, or Finances.",
       "namePlaceholder": "e.g. Home",
+      "projectHelp": "Moving a category to another project moves its tasks with it.",
       "icon": "Icon",
       "color": "Color",
       "confirmDelete": {
@@ -944,7 +1040,8 @@
         "newTitle": "New long-term task",
         "editTitle": "Edit long-term task",
         "titlePlaceholder": "e.g. Learn English",
-        "targetDate": "Target date"
+        "targetMonth": "Target month",
+        "targetMonthHelp": "A rough horizon, not a deadline — it's done when you say it is."
       },
       "confirmDelete": {
         "title": "Delete long-term task",
@@ -1205,12 +1302,13 @@
           "goalAccounts": "Goal accounts linked",
           "budgets": "Budgets",
           "budgetIncomes": "Budget incomes",
-          "recurringTransactions": "Recurring payments",
-          "recurringOccurrences": "Recurring payment answers",
+          "recurringTransactions": "Monthly bills",
           "transactionRules": "Categorization rules",
           "accountReconciliations": "Reconciliations",
           "shoppingLists": "Shopping lists",
           "shoppingListItems": "Shopping list items",
+          "taskProjectsAdded": "Projects added",
+          "taskProjectsMatched": "Projects matched",
           "taskCategoriesAdded": "Task categories added",
           "taskCategoriesMatched": "Task categories matched to existing ones",
           "longTasks": "Long-term tasks",

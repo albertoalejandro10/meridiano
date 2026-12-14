@@ -102,6 +102,6 @@ export default defineEventHandler(async (event) => {
       thisMonthExpenses: thisMonth.expenses,
       avgMonthlyNet: cashflow.reduce((n, r) => n + r.income - r.expenses, 0) / activeMonths,
     },
-    reconciliations: reconciliations.map(r => ({ date: r.date, statedBalance: Number(r.statedBalance) })),
+    reconciliations: reconciliations.map(r => ({ date: r.date, statedBalance: Number(r.statedBalance), note: r.note })),
   }
 })

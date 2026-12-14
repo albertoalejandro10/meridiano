@@ -95,11 +95,13 @@ function rowTitle(tx: Row) {
   return tx.description || categoryLabel(tx.category) || (tx.type === 'INCOME' ? t('transactions.income') : t('transactions.expense'))
 }
 
+// A transfer is edited as the pair it is, in the transfer modal.
 function rowActions(tx: Row) {
+  const edit = () => tx.transferId ? transactionsStore.openTransferEdit(tx.transferId) : transactionsStore.openEdit(tx)
   return [
-    tx.transferId ? [] : [{ label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => transactionsStore.openEdit(tx) }],
+    [{ label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: edit }],
     [{ label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => transactionsStore.confirmDelete(tx) }],
-  ].filter(group => group.length)
+  ]
 }
 
 const typeTab = computed({

@@ -8,13 +8,13 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedBody(event, transactionUpdateSchema.parse)
 
   // Transfer legs are a linked pair — editing one side would desync the other,
-  // so transfers can only be deleted and recreated (matching the UI).
+  // so a transfer is edited as a whole through PATCH /api/v1/transfers/:transferId.
   const existing = await db.query.transactions.findFirst({
     where: (tx, { and, eq }) => and(eq(tx.id, id), eq(tx.userId, userId)),
   })
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Transaction not found' })
   if (existing.transferId) {
-    throw createError({ statusCode: 400, statusMessage: 'Transfers cannot be edited. Delete it and create a new one.' })
+    throw createError({ statusCode: 400, statusMessage: 'Transfer legs are edited together via /api/v1/transfers/:transferId' })
   }
   // Fee rows stay editable as ordinary expenses, but can't nest a fee of their own.
   if (existing.feeOfId && (body.internalFee !== undefined || body.externalFee !== undefined)) {
@@ -31,12 +31,25 @@ export default defineEventHandler(async (event) => {
     if (!account) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
     currency = account.currency
   }
+  // Linking checks against the currency the row will have after this update.
+  // A fee row is part of its parent's payment, never one of its own.
+  if (body.recurringId) {
+    if (existing.feeOfId) throw createError({ statusCode: 400, statusMessage: 'A fee cannot be a bill payment' })
+    await requireOwnRecurring(userId, body.recurringId, currency ?? existing.currency)
+  }
+  // Moving a linked payment into another currency means it no longer pays
+  // that bill (bills are paid in their own currency) — drop the link.
+  else if (body.recurringId === undefined && existing.recurringId && currency && currency !== existing.currency) {
+    body.recurringId = null
+  }
 
   // The fees are not columns — they drive the linked fee rows below.
   const { amount, date, internalFee, externalFee, ...rest } = body
   const data = {
     ...rest,
-    ...(amount !== undefined && { amount: toAmount(amount) }),
+    // Moving the transaction to another account can change its currency, and
+    // with it the precision the amount is rounded to.
+    ...(amount !== undefined && { amount: toAmount(amount, currency ?? existing.currency) }),
     ...(date !== undefined && { date: toDateStr(date) }),
     ...(currency && { currency }),
   }
@@ -68,37 +81,9 @@ export default defineEventHandler(async (event) => {
 
     // Fee rows follow their parent's account/date so they never drift.
     const sync = { accountId: parent.accountId, currency: parent.currency, date: parent.date }
-    const applyFee = async (
-      kind: 'INTERNAL' | 'EXTERNAL',
-      fee: number | null | undefined,
-      feeRow: { id: string } | undefined,
-    ) => {
-      if (fee === undefined) {
-        // Fee untouched — keep an existing fee row attached to the parent.
-        if (feeRow) await tx.update(schema.transactions).set(sync).where(eq(schema.transactions.id, feeRow.id))
-      } else if (!fee) {
-        // null/0 — remove the fee.
-        if (feeRow) await tx.delete(schema.transactions).where(eq(schema.transactions.id, feeRow.id))
-      } else if (feeRow) {
-        await tx
-          .update(schema.transactions)
-          .set({ ...sync, amount: toAmount(fee) })
-          .where(eq(schema.transactions.id, feeRow.id))
-      } else {
-        await tx.insert(schema.transactions).values({
-          userId,
-          ...sync,
-          type: 'EXPENSE',
-          amount: toAmount(fee),
-          categoryId: feeCategoryId,
-          description: kind === 'INTERNAL' ? 'Internal fee' : 'External fee',
-          feeOfId: id,
-          feeKind: kind,
-        })
-      }
-    }
-    await applyFee('INTERNAL', internalFee, internalRow)
-    await applyFee('EXTERNAL', externalFee, externalRow)
+    const shared = { userId, parentId: id, sync, categoryId: feeCategoryId }
+    await applyFee(tx, { ...shared, kind: 'INTERNAL', fee: internalFee, feeRow: internalRow, description: 'Internal fee' })
+    await applyFee(tx, { ...shared, kind: 'EXTERNAL', fee: externalFee, feeRow: externalRow, description: 'External fee' })
   })
 
   return db.query.transactions.findFirst({

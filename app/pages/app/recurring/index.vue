@@ -1,81 +1,63 @@
 <script setup lang="ts">
-import type { RecurringTemplate } from '~/stores/recurring'
+import { format } from 'date-fns'
 
 definePageMeta({ layout: 'dashboard' })
 
 const { t } = useI18n()
-const { formatMoney, formatMoneyByCurrency, formatFullDate } = useLocaleFormat()
-const { categoryLabel } = useCategoryLabel()
+const { formatMoneyByCurrency, formatMonth } = useLocaleFormat()
 
 useSeoMeta({ title: () => t('recurring.title') })
 
 const recurringStore = useRecurringStore()
-const { templates, pending, upcoming, history } = storeToRefs(recurringStore)
+const { templates } = storeToRefs(recurringStore)
 
-// What the tracked bills are expected to cost per month, per currency (amounts
-// in different currencies are never summed). A template with no estimate and no
-// payment history yet contributes nothing — surfaced below so the total is
-// never silently understated.
-const MONTHLY_FACTOR: Record<string, number> = {
-  WEEKLY: 52 / 12,
-  BIWEEKLY: 26 / 12,
-  MONTHLY: 1,
-  QUARTERLY: 1 / 3,
-  YEARLY: 1 / 12,
-}
+// Month navigation is pure client-side: every bill ships its payment history,
+// so another month is just another derivation.
+const currentMonth = format(new Date(), 'yyyy-MM')
+const viewMonth = ref(currentMonth)
+const isCurrentMonth = computed(() => viewMonth.value === currentMonth)
 
-// The most recent real amount beats the estimate — that's what the review form
-// prefills with too.
-const lastPaidByTemplate = computed(() => {
-  const map = new Map<string, number>()
-  for (const answer of history.value) {
-    if (answer.status === 'PAID' && answer.amount != null && !map.has(answer.recurringId)) {
-      map.set(answer.recurringId, answer.amount)
-    }
-  }
-  return map
-})
+// A bill on an archived account can't take a payment any more, so it only
+// shows in months it was actually paid.
+const rows = computed(() =>
+  templates.value
+    .filter(bill => bill.enabled)
+    .map(bill => ({ bill, status: billMonthStatus(bill, viewMonth.value) }))
+    .filter(({ bill, status }) => status.applies && (!bill.account.archived || status.paid)))
 
-function expectedFor(template: RecurringTemplate): number | null {
-  return lastPaidByTemplate.value.get(template.id) ?? template.amount
-}
+const unpaid = computed(() => rows.value.filter(row => !row.status.paid))
+const paid = computed(() => rows.value.filter(row => row.status.paid))
+const paused = computed(() => templates.value.filter(bill => !bill.enabled))
 
-const activeTemplates = computed(() => templates.value.filter(tpl => tpl.enabled && !tpl.account.archived))
+// --- Summary: expenses only, per currency (amounts are never summed across
+// currencies) ---
+const expenseRows = computed(() => rows.value.filter(row => row.bill.type === 'EXPENSE'))
+const paidCount = computed(() => expenseRows.value.filter(row => row.status.paid).length)
 
-const monthlyTotals = computed(() =>
-  formatMoneyByCurrency(sumByCurrency(
-    activeTemplates.value
-      .filter(tpl => tpl.type === 'EXPENSE')
-      .map(tpl => ({ currency: tpl.account.currency, expected: expectedFor(tpl) ?? 0, cadence: tpl.cadence })),
-    row => row.expected * (MONTHLY_FACTOR[row.cadence] ?? 1),
-  )),
-)
+const paidTotals = computed(() => formatMoneyByCurrency(sumByCurrency(
+  expenseRows.value
+    .filter(row => row.status.paid)
+    .map(row => ({ currency: row.bill.account.currency, amount: row.status.paidAmount })),
+  row => row.amount,
+)))
 
-const withoutEstimate = computed(() => activeTemplates.value.filter(tpl => expectedFor(tpl) === null))
+const remainingTotals = computed(() => formatMoneyByCurrency(sumByCurrency(
+  expenseRows.value
+    .filter(row => !row.status.paid && row.status.expected != null)
+    .map(row => ({ currency: row.bill.account.currency, amount: row.status.expected! })),
+  row => row.amount,
+)))
 
-// The next handful of due dates, so "what's coming" is answerable at a glance.
-const nextUp = computed(() => upcoming.value.slice(0, 8))
+// Unpaid bills with neither a past payment nor an estimate — flagged so the
+// remaining figure never reads as complete when it isn't.
+const withoutAmount = computed(() =>
+  expenseRows.value.filter(row => !row.status.paid && row.status.expected == null).length)
+
+const showPaused = ref(false)
 
 const breadcrumbItems = useBreadcrumbs([
-  { labelKey: 'recurring.title', icon: 'i-lucide-repeat', to: '/app/recurring' },
+  { labelKey: 'recurring.title', icon: 'i-lucide-receipt-text', to: '/app/recurring' },
 ])
-
-function cadenceLabel(cadence: string) {
-  return t(`common.cadence.${cadence}`)
-}
-
-function rowMenu(template: RecurringTemplate) {
-  return [[
-    { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => recurringStore.openEdit(template) },
-    {
-      label: template.enabled ? t('recurring.pause') : t('recurring.resume'),
-      icon: template.enabled ? 'i-lucide-pause' : 'i-lucide-play',
-      onSelect: () => recurringStore.updateRecurring(template.id, { enabled: !template.enabled }),
-    },
-  ], [
-    { label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => recurringStore.confirmDelete(template) },
-  ]]
-}
 </script>
 
 <template>
@@ -96,78 +78,131 @@ function rowMenu(template: RecurringTemplate) {
           <UButton :label="$t('recurring.new')" icon="i-lucide-plus" @click="recurringStore.openCreate()" />
         </div>
 
-        <RecurringPendingBanner />
-
-        <!-- Forecast: expected monthly cost + what's due next -->
-        <UPageCard v-if="activeTemplates.length" variant="subtle">
-          <div class="flex flex-wrap items-start justify-between gap-6">
-            <div class="space-y-1">
-              <p class="text-sm text-muted">
-                {{ $t('recurring.forecast.monthlyTotal') }}
-              </p>
-              <p class="text-2xl font-semibold tabular-nums">
-                {{ monthlyTotals || '—' }}
-              </p>
-              <p v-if="withoutEstimate.length" class="text-xs text-muted">
-                {{ $t('recurring.forecast.missingEstimate', { count: withoutEstimate.length }, withoutEstimate.length) }}
-              </p>
-            </div>
-
-            <div v-if="nextUp.length" class="min-w-0 flex-1 space-y-1">
-              <p class="text-sm text-muted">
-                {{ $t('recurring.forecast.nextUp') }}
-              </p>
-              <div v-for="item in nextUp" :key="`${item.recurringId}:${item.dueDate}`" class="flex items-center justify-between gap-3 text-sm">
-                <span class="min-w-0 truncate">{{ item.description }}</span>
-                <span class="shrink-0 text-muted tabular-nums">
-                  {{ formatFullDate(item.dueDate) }}
-                  <template v-if="item.lastPaidAmount ?? item.estimate">
-                    · {{ formatMoney((item.lastPaidAmount ?? item.estimate)!, item.currency) }}
-                  </template>
-                </span>
-              </div>
-            </div>
+        <template v-if="templates.length">
+          <!-- month navigator -->
+          <div class="flex items-center gap-2">
+            <UButton
+              icon="i-lucide-chevron-left"
+              color="neutral"
+              variant="ghost"
+              :aria-label="$t('recurring.prevMonth')"
+              @click="viewMonth = shiftMonthStr(viewMonth, -1)"
+            />
+            <span class="min-w-28 text-center font-medium capitalize">{{ formatMonth(viewMonth) }}</span>
+            <UButton
+              icon="i-lucide-chevron-right"
+              color="neutral"
+              variant="ghost"
+              :aria-label="$t('recurring.nextMonth')"
+              @click="viewMonth = shiftMonthStr(viewMonth, 1)"
+            />
+            <UButton
+              v-if="!isCurrentMonth"
+              :label="$t('recurring.thisMonth')"
+              color="neutral"
+              variant="soft"
+              size="sm"
+              @click="viewMonth = currentMonth"
+            />
           </div>
-        </UPageCard>
 
-        <!-- Templates -->
-        <div v-if="templates.length" class="space-y-2">
-          <h2 class="text-sm font-medium text-muted">
-            {{ $t('recurring.tracked') }}
-          </h2>
-          <UPageCard v-for="template in templates" :key="template.id" variant="subtle" :ui="{ body: 'p-3 sm:p-4' }">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0 space-y-0.5">
-                <div class="flex items-center gap-2">
-                  <p class="truncate text-sm font-medium">
-                    {{ template.description }}
-                  </p>
-                  <UBadge v-if="!template.enabled" :label="$t('recurring.paused')" color="neutral" variant="subtle" size="sm" />
-                  <UBadge v-if="template.type === 'INCOME'" :label="$t('transactions.income')" color="success" variant="subtle" size="sm" />
-                </div>
-                <p class="text-xs text-muted">
-                  {{ cadenceLabel(template.cadence) }} · {{ template.account.name }}
-                  <template v-if="template.category"> · {{ categoryLabel(template.category) }}</template>
-                  <template v-if="template.endDate"> · {{ $t('recurring.until', { date: formatFullDate(template.endDate) }) }}</template>
+          <!-- Summary: paid vs remaining -->
+          <UPageCard v-if="expenseRows.length" variant="subtle">
+            <div class="space-y-4">
+              <div class="flex items-baseline justify-between gap-3">
+                <p class="text-sm font-medium">
+                  {{ $t('recurring.summary.progress', { paid: paidCount, total: expenseRows.length }) }}
+                </p>
+                <p v-if="paidCount === expenseRows.length" class="text-sm text-success">
+                  {{ $t('recurring.summary.allPaid') }}
                 </p>
               </div>
-              <div class="flex items-center gap-3">
-                <span class="text-sm tabular-nums" :class="expectedFor(template) === null ? 'text-dimmed' : ''">
-                  {{ expectedFor(template) !== null
-                    ? formatMoney(expectedFor(template)!, template.account.currency)
-                    : $t('recurring.noEstimate') }}
-                </span>
-                <UDropdownMenu :items="rowMenu(template)">
-                  <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" size="sm" />
-                </UDropdownMenu>
+              <UProgress :model-value="paidCount" :max="expenseRows.length" size="sm" />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <p class="text-sm text-muted">
+                    {{ $t('recurring.summary.paid') }}
+                  </p>
+                  <p class="text-xl font-semibold tabular-nums">
+                    {{ paidTotals || '—' }}
+                  </p>
+                </div>
+                <div>
+                  <p class="text-sm text-muted">
+                    {{ $t('recurring.summary.remaining') }}
+                  </p>
+                  <p class="text-xl font-semibold tabular-nums">
+                    {{ remainingTotals || '—' }}
+                  </p>
+                  <p v-if="withoutAmount" class="text-xs text-muted">
+                    {{ $t('recurring.summary.withoutAmount', { count: withoutAmount }, withoutAmount) }}
+                  </p>
+                </div>
               </div>
             </div>
           </UPageCard>
-        </div>
+
+          <!-- To pay -->
+          <div v-if="unpaid.length" class="space-y-2">
+            <h2 class="text-sm font-medium text-muted">
+              {{ $t('recurring.toPay') }}
+            </h2>
+            <UPageCard variant="subtle" :ui="{ body: 'p-0 sm:p-0 divide-y divide-default' }">
+              <RecurringBillRow
+                v-for="row in unpaid"
+                :key="row.bill.id"
+                :bill="row.bill"
+                :status="row.status"
+                :month="viewMonth"
+              />
+            </UPageCard>
+          </div>
+
+          <!-- Paid -->
+          <div v-if="paid.length" class="space-y-2">
+            <h2 class="text-sm font-medium text-muted">
+              {{ $t('recurring.paid') }}
+            </h2>
+            <UPageCard variant="subtle" :ui="{ body: 'p-0 sm:p-0 divide-y divide-default' }">
+              <RecurringBillRow
+                v-for="row in paid"
+                :key="row.bill.id"
+                :bill="row.bill"
+                :status="row.status"
+                :month="viewMonth"
+              />
+            </UPageCard>
+          </div>
+
+          <p v-if="!rows.length" class="py-6 text-center text-sm text-muted">
+            {{ $t('recurring.noneThisMonth') }}
+          </p>
+
+          <!-- Paused -->
+          <div v-if="paused.length" class="space-y-2">
+            <UButton
+              :label="$t('recurring.pausedCount', { count: paused.length }, paused.length)"
+              :trailing-icon="showPaused ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+              color="neutral"
+              variant="link"
+              class="px-0"
+              @click="showPaused = !showPaused"
+            />
+            <UPageCard v-if="showPaused" variant="subtle" :ui="{ body: 'p-0 sm:p-0 divide-y divide-default' }">
+              <RecurringBillRow
+                v-for="bill in paused"
+                :key="bill.id"
+                :bill="bill"
+                :status="billMonthStatus(bill, viewMonth)"
+                :month="viewMonth"
+              />
+            </UPageCard>
+          </div>
+        </template>
 
         <UPageCard v-else variant="subtle">
           <div class="py-8 text-center">
-            <UIcon name="i-lucide-repeat" class="mx-auto size-8 text-dimmed" />
+            <UIcon name="i-lucide-receipt-text" class="mx-auto size-8 text-dimmed" />
             <p class="mt-3 text-sm font-medium">
               {{ $t('recurring.empty') }}
             </p>
@@ -177,45 +212,6 @@ function rowMenu(template: RecurringTemplate) {
             <UButton class="mt-4" :label="$t('recurring.new')" icon="i-lucide-plus" @click="recurringStore.openCreate()" />
           </div>
         </UPageCard>
-
-        <!-- Answer log: every period you've told the app about, newest first -->
-        <div v-if="history.length" class="space-y-2">
-          <h2 class="text-sm font-medium text-muted">
-            {{ $t('recurring.history.title') }}
-          </h2>
-          <UPageCard variant="subtle" :ui="{ body: 'p-0 sm:p-0 divide-y divide-default' }">
-            <div v-for="answer in history" :key="answer.id" class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-              <div class="min-w-0">
-                <p class="truncate text-sm">
-                  {{ answer.description }}
-                </p>
-                <p class="text-xs text-muted">
-                  {{ formatFullDate(answer.dueDate) }}
-                  <template v-if="answer.note"> · {{ answer.note }}</template>
-                </p>
-              </div>
-              <div class="flex items-center gap-3">
-                <UBadge
-                  :label="answer.status === 'PAID' ? $t('recurring.review.paid') : $t('recurring.review.skipped')"
-                  :color="answer.status === 'PAID' ? 'success' : 'warning'"
-                  variant="subtle"
-                  size="sm"
-                />
-                <span v-if="answer.amount != null && answer.currency" class="text-sm tabular-nums">
-                  {{ formatMoney(answer.amount, answer.currency) }}
-                </span>
-                <UButton
-                  icon="i-lucide-undo-2"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  :aria-label="$t('recurring.history.undo')"
-                  @click="recurringStore.undoOccurrence(answer)"
-                />
-              </div>
-            </div>
-          </UPageCard>
-        </div>
       </div>
     </template>
   </UDashboardPanel>

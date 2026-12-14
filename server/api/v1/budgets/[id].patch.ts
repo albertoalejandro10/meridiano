@@ -8,9 +8,21 @@ export default defineEventHandler(async (event) => {
   const body = await readValidatedBody(event, budgetUpdateSchema.parse)
 
   const { amount, categoryId, ...rest } = body
+
+  // A partial update may not carry a currency — fall back to the budget's own.
+  let currency = rest.currency
+  if (amount !== undefined && !currency) {
+    const current = await db.query.budgets.findFirst({
+      columns: { currency: true },
+      where: (b, { and, eq }) => and(eq(b.id, id), eq(b.userId, userId)),
+    })
+    if (!current) throw createError({ statusCode: 404, statusMessage: 'Budget not found' })
+    currency = current.currency
+  }
+
   const data = {
     ...rest,
-    ...(amount !== undefined && { amount: toAmount(amount) }),
+    ...(amount !== undefined && { amount: toAmount(amount, currency!) }),
     ...(categoryId !== undefined && { categoryId }),
   }
   assertNotEmpty(data)

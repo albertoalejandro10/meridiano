@@ -64,7 +64,7 @@ async function onSubmit() {
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="$t('accounts.sell.salePrice')" name="amount" required>
-            <UInput v-model.number="state.amount" type="number" step="0.01" min="0" placeholder="0.00" class="w-full" autofocus />
+            <UInput v-model.number="state.amount" type="number" :step="amountStep(asset?.currency)" min="0" placeholder="0.00" class="w-full" autofocus />
           </UFormField>
           <UFormField :label="$t('common.date')" name="date">
             <UInput v-model="state.date" type="date" class="w-full" />

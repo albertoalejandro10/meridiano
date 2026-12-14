@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { accountSchema, currencies, type AccountInput } from '~~/shared/schemas'
+import { accountSchema, type AccountInput } from '~~/shared/schemas'
 
 const { t } = useI18n()
+const currencyOptions = useCurrencyOptions()
 
 const accountsStore = useAccountsStore()
 // `editing` doubles as the mode switch: set → edit that account, unset → create.
@@ -81,13 +82,13 @@ const onSubmit = () => submit(() => {
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="$t('common.currency')" name="currency">
-            <USelect v-model="state.currency" :items="[...currencies]" class="w-full" :disabled="!!account" />
+            <USelect v-model="state.currency" :items="currencyOptions" value-key="value" class="w-full" :disabled="!!account" />
           </UFormField>
           <UFormField :label="balanceLabel" name="initialBalance">
             <UInput
               v-model.number="state.initialBalance"
               type="number"
-              step="0.01"
+              :step="amountStep(state.currency)"
               :min="isLiability ? 0 : undefined"
               class="w-full"
             />

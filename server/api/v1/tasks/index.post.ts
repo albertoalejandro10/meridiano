@@ -7,11 +7,16 @@ export default defineEventHandler(async (event) => {
 
   if (body.longTaskId) await assertLongTaskOwnership(userId, body.longTaskId)
 
+  // Also the ownership check for categoryId/projectId — the FKs only require the
+  // rows to exist, so cross-tenant ids would otherwise pass Zod and land.
+  const projectId = await resolveTaskProject(userId, body.categoryId ?? null, body.projectId)
+
   const [task] = await db
     .insert(schema.tasks)
     .values({
       ...body,
       userId,
+      projectId,
       dueDate: body.dueDate ? toDateStr(body.dueDate) : null,
       completedAt: body.done ? new Date() : null,
     })

@@ -7,16 +7,24 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { formatShortDate } = useLocaleFormat()
+const { formatMonth } = useLocaleFormat()
 
 const tasksStore = useTasksStore()
+const { viewMonth } = storeToRefs(tasksStore)
 
 const priority = computed(() => taskPriority(props.longTask.priority))
 const overdue = computed(() => isLongTaskOverdue(props.longTask))
 const accent = computed(() => goalAccent(props.category?.color))
 
+// The convert label names the month it lands in — this list isn't month-scoped,
+// so the destination isn't otherwise obvious from where the row sits.
 const menuItems = computed<DropdownMenuItem[]>(() => [
   { label: t('common.edit'), icon: 'i-lucide-pencil', onSelect: () => tasksStore.openEditLongTask(props.longTask) },
+  {
+    label: t('tasks.convert.toMonthly', { month: formatMonth(viewMonth.value) }),
+    icon: 'i-lucide-calendar-check',
+    onSelect: () => tasksStore.convertToTask(props.longTask),
+  },
   { label: t('common.delete'), icon: 'i-lucide-trash-2', color: 'error', onSelect: () => tasksStore.confirmDeleteLongTask(props.longTask) },
 ])
 </script>
@@ -52,12 +60,12 @@ const menuItems = computed<DropdownMenuItem[]>(() => [
     </UTooltip>
 
     <span
-      v-if="longTask.targetDate"
-      class="flex shrink-0 items-center gap-1 text-xs tabular-nums"
+      v-if="longTask.targetMonth"
+      class="flex shrink-0 items-center gap-1 text-xs capitalize"
       :class="overdue ? 'font-medium text-error' : 'text-muted'"
     >
       <UIcon :name="overdue ? 'i-lucide-alarm-clock' : 'i-lucide-flag'" class="size-3.5" />
-      {{ formatShortDate(longTask.targetDate) }}
+      {{ formatMonth(longTask.targetMonth) }}
     </span>
 
     <UBadge :label="$t(priority.labelKey)" :color="priority.color" variant="subtle" size="sm" />

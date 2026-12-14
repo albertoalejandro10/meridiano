@@ -1,15 +1,8 @@
 import { db } from '@nuxthub/db'
-import type { TransactionType } from '~~/shared/schemas'
+import type { CategorizationRule } from '~~/shared/rules'
 
-export interface CategorizationRule {
-  keyword: string
-  categoryId: string
-  // The category's optional type: a typed category only fires on transactions
-  // of that type (mirrors how the transaction modal filters category options).
-  categoryType: TransactionType | null
-}
-
-// Enabled rules in priority order (lower first), ready for matchCategory.
+// Enabled rules in priority order (lower first), ready for matchCategory
+// (pure, in shared/rules.ts so the client can preview matches too).
 // Loaded once per request/batch — matching itself is a pure in-memory loop.
 export async function getActiveRules(userId: string): Promise<CategorizationRule[]> {
   const rules = await db.query.transactionRules.findMany({
@@ -23,20 +16,4 @@ export async function getActiveRules(userId: string): Promise<CategorizationRule
     categoryId: r.categoryId,
     categoryType: r.category.type,
   }))
-}
-
-// First match wins: case-insensitive "description contains keyword".
-// Returns the matched categoryId, or null when nothing applies.
-export function matchCategory(
-  description: string | null | undefined,
-  txType: TransactionType,
-  rules: CategorizationRule[],
-): string | null {
-  if (!description) return null
-  const haystack = description.toLowerCase()
-  for (const rule of rules) {
-    if (rule.categoryType && rule.categoryType !== txType) continue
-    if (haystack.includes(rule.keyword.toLowerCase())) return rule.categoryId
-  }
-  return null
 }

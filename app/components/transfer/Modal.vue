@@ -4,8 +4,10 @@ import { transferSchema } from '~~/shared/schemas'
 const { formatMoney } = useLocaleFormat()
 
 const transactionsStore = useTransactionsStore()
-const { transferModalOpen: open } = storeToRefs(transactionsStore)
-const { createTransfer } = transactionsStore
+// `editing` doubles as the mode switch: set → edit that transfer, unset → create.
+const { transferModalOpen: open, transferPrefill: prefill, editingTransfer: editing } = storeToRefs(transactionsStore)
+const { createTransfer, updateTransfer } = transactionsStore
+const isEdit = computed(() => !!editing.value)
 
 const { accounts } = storeToRefs(useAccountsStore())
 const { data: routes } = useTransferRoutes()
@@ -22,25 +24,47 @@ const state = reactive({
   description: '',
 })
 
-const activeAccounts = computed(() => accounts.value.filter(a => !a.archived))
-const fromCurrency = computed(() => activeAccounts.value.find(a => a.id === state.fromAccountId)?.currency)
-const toCurrency = computed(() => activeAccounts.value.find(a => a.id === state.toAccountId)?.currency)
-// Cross-currency transfers (e.g. selling USDT for VES on Binance P2P) ask for
-// the exact amount received on the destination; the FX rate stays implicit.
+// Active accounts, plus an edited transfer's own accounts even when archived —
+// selling an asset archives its source, and the sale must stay editable. The
+// server applies the same rule: an archived account can stay, never be added.
+const selectableAccounts = computed(() => accounts.value.filter(a =>
+  !a.archived || a.id === editing.value?.fromAccountId || a.id === editing.value?.toAccountId,
+))
+const fromCurrency = computed(() => selectableAccounts.value.find(a => a.id === state.fromAccountId)?.currency)
+const toCurrency = computed(() => selectableAccounts.value.find(a => a.id === state.toAccountId)?.currency)
+// Cross-currency transfers (e.g. selling dollars for VES on Binance P2P) ask
+// for the exact amount received on the destination; the FX rate stays implicit.
+// Stablecoin accounts are plain USD now, so moving money off an exchange into a
+// dollar account is same-currency and never reaches this branch.
 const crossCurrency = computed(() => !!fromCurrency.value && !!toCurrency.value && fromCurrency.value !== toCurrency.value)
 
 const fromItems = computed(() =>
-  activeAccounts.value.map(a => ({ label: `${a.name} (${a.currency})`, value: a.id })),
+  selectableAccounts.value.map(a => ({ label: `${a.name} (${a.currency})`, value: a.id })),
 )
 const toItems = computed(() =>
-  activeAccounts.value
+  selectableAccounts.value
     .filter(a => a.id !== state.fromAccountId)
     .map(a => ({ label: `${a.name} (${a.currency})`, value: a.id })),
 )
 
 const { saving, submit } = useModalForm(open, () => {
-  state.fromAccountId = activeAccounts.value[0]?.id ?? ''
-  state.toAccountId = ''
+  const transfer = editing.value
+  if (transfer) {
+    state.fromAccountId = transfer.fromAccountId
+    state.toAccountId = transfer.toAccountId
+    state.amount = transfer.amount
+    state.receivedAmount = transfer.receivedAmount ?? 0
+    state.internalFee = transfer.internalFee ?? 0
+    state.externalFee = transfer.externalFee ?? 0
+    state.date = transfer.date
+    state.description = transfer.description ?? ''
+    return
+  }
+  const to = prefill.value?.toAccountId ?? ''
+  // Never default the source to a prefilled destination — the watch below
+  // would clear the destination again.
+  state.fromAccountId = prefill.value?.fromAccountId ?? selectableAccounts.value.find(a => a.id !== to)?.id ?? ''
+  state.toAccountId = to
   state.amount = 0
   state.receivedAmount = 0
   state.internalFee = 0
@@ -59,12 +83,14 @@ watch(crossCurrency, (v) => {
 const accountName = (id: string) => accounts.value.find(a => a.id === id)?.name ?? ''
 
 // Only routes whose accounts still exist on the client — the endpoint already
-// drops archived ones, but the two lists can be a refresh apart.
-const routeItems = computed(() =>
-  (routes.value ?? []).filter(r =>
-    activeAccounts.value.some(a => a.id === r.fromAccountId)
-    && activeAccounts.value.some(a => a.id === r.toAccountId),
-  ),
+// drops archived ones, but the two lists can be a refresh apart. Repeating a
+// route is a create-time shortcut, so an edit offers none.
+const routeItems = computed(() => isEdit.value
+  ? []
+  : (routes.value ?? []).filter(r =>
+      selectableAccounts.value.some(a => a.id === r.fromAccountId)
+      && selectableAccounts.value.some(a => a.id === r.toAccountId),
+    ),
 )
 
 // Repeating a route is an explicit "same as last time", so it fills everything
@@ -79,14 +105,15 @@ function applyRoute(route: typeof routeItems.value[number]) {
 
 // Picking accounts by hand gets a hint rather than a filled field: a silently
 // wrong fee is worse than a blank one. Suggested only while the field is still
-// untouched, and never when it already matches.
+// untouched, and never when it already matches. An edit already carries the
+// fees that were actually paid, so it gets no hints.
 const internalHint = computed(() => {
   const last = feeDefaults.value?.[state.fromAccountId]?.internal
-  return last && Number(state.internalFee) !== last ? last : null
+  return !isEdit.value && last && Number(state.internalFee) !== last ? last : null
 })
 const externalHint = computed(() => {
   const last = feeDefaults.value?.[state.toAccountId]?.external
-  return last && Number(state.externalFee) !== last ? last : null
+  return !isEdit.value && last && Number(state.externalFee) !== last ? last : null
 })
 
 const internalFee = computed(() => Number(state.internalFee) || 0)
@@ -107,6 +134,12 @@ const impliedRate = computed(() => {
 
 // Binance P2P USDT/VES reference next to the implied rate, fetched lazily the
 // first time the pair is USD↔VES. A down source degrades to null (line hidden).
+//
+// `getBinanceRate` (server/utils/rates.ts) queries the P2P book with
+// asset: 'USDT', so this quote has always been the USDT/VES rate. Now that a
+// Binance USDT account IS a USD account, the pair that triggers it is finally
+// the pair it describes — before, it showed for real-dollar transfers and hid
+// for the stablecoin ones it was actually quoting.
 const isUsdVes = computed(() => crossCurrency.value
   && [fromCurrency.value, toCurrency.value].sort().join('/') === 'USD/VES')
 const { data: rates, execute: fetchRates } = useFetch('/api/v1/rates/ves', {
@@ -117,20 +150,24 @@ watch(isUsdVes, (v) => {
   if (v && !rates.value?.binance) fetchRates()
 })
 
-const onSubmit = () => submit(() => createTransfer({
-  fromAccountId: state.fromAccountId,
-  toAccountId: state.toAccountId,
-  amount: Number(state.amount),
-  receivedAmount: crossCurrency.value ? Number(state.receivedAmount) : null,
-  internalFee: Number(state.internalFee) || null,
-  externalFee: Number(state.externalFee) || null,
-  date: new Date(state.date),
-  description: state.description || null,
-}))
+const onSubmit = () => submit(async () => {
+  const input = {
+    fromAccountId: state.fromAccountId,
+    toAccountId: state.toAccountId,
+    amount: Number(state.amount),
+    receivedAmount: crossCurrency.value ? Number(state.receivedAmount) : null,
+    internalFee: Number(state.internalFee) || null,
+    externalFee: Number(state.externalFee) || null,
+    date: new Date(state.date),
+    description: state.description || null,
+  }
+  if (editing.value) await updateTransfer(editing.value.transferId, input)
+  else await createTransfer(input)
+})
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="$t('transfers.modal.title')">
+  <UModal v-model:open="open" :title="isEdit ? $t('transfers.modal.editTitle') : $t('transfers.modal.title')">
     <template #body>
       <UForm :schema="transferSchema" :state="state" class="space-y-4" @submit="onSubmit">
         <div v-if="routeItems.length" class="space-y-2">
@@ -162,7 +199,7 @@ const onSubmit = () => submit(() => createTransfer({
 
         <div class="grid grid-cols-2 gap-4">
           <UFormField :label="$t('common.amount')" name="amount" required>
-            <UInput v-model.number="state.amount" type="number" step="0.01" min="0" placeholder="0.00" class="w-full" />
+            <UInput v-model.number="state.amount" type="number" :step="amountStep(fromCurrency)" min="0" placeholder="0.00" class="w-full" />
           </UFormField>
           <UFormField :label="$t('common.date')" name="date">
             <UInput v-model="state.date" type="date" class="w-full" />
@@ -171,7 +208,7 @@ const onSubmit = () => submit(() => createTransfer({
 
         <template v-if="crossCurrency">
           <UFormField :label="$t('transfers.modal.receivedAmount', { currency: toCurrency })" name="receivedAmount" required>
-            <UInput v-model.number="state.receivedAmount" type="number" step="0.01" min="0" placeholder="0.00" class="w-full" />
+            <UInput v-model.number="state.receivedAmount" type="number" :step="amountStep(toCurrency)" min="0" placeholder="0.00" class="w-full" />
           </UFormField>
           <p v-if="impliedRate" class="text-xs text-muted">
             {{ $t('transfers.modal.impliedRate', { base: impliedRate.base, rate: formatMoney(impliedRate.rate, impliedRate.quote) }) }}
@@ -227,7 +264,7 @@ const onSubmit = () => submit(() => createTransfer({
         </p>
 
         <ModalActions
-          :submit-label="$t('transfers.modal.submit')"
+          :submit-label="isEdit ? $t('common.save') : $t('transfers.modal.submit')"
           :saving="saving"
           :disabled="!toItems.length || (crossCurrency && !(Number(state.receivedAmount) > 0))"
           @cancel="open = false"

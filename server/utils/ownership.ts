@@ -12,6 +12,23 @@ export async function requireOwnCategory(userId: string, categoryId: string): Pr
   if (!category) throw createError({ statusCode: 404, statusMessage: 'Category not found' })
 }
 
+// A transaction linked to a monthly bill counts as that bill's payment, so the
+// bill must be the user's own and share the transaction's currency — summing
+// a USD payment into a VES bill's month would make its trend meaningless.
+// Any account in that currency is fine (a bill isn't always paid from the
+// same one).
+export async function requireOwnRecurring(userId: string, recurringId: string, currency: string): Promise<void> {
+  const bill = await db.query.recurringTransactions.findFirst({
+    where: (r, { and, eq }) => and(eq(r.id, recurringId), eq(r.userId, userId)),
+    columns: { id: true },
+    with: { account: { columns: { currency: true } } },
+  })
+  if (!bill) throw createError({ statusCode: 404, statusMessage: 'Recurring payment not found' })
+  if (bill.account.currency !== currency) {
+    throw createError({ statusCode: 422, statusMessage: 'A bill can only be paid in its own currency' })
+  }
+}
+
 // A user-scoped table: every row belongs to exactly one user (there is no
 // SQL-level RLS, so ownership is enforced in the WHERE clause).
 type OwnedTable = PgTable & { id: PgColumn, userId: PgColumn }
