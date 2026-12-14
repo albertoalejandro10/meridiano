@@ -18,7 +18,19 @@ import {
 } from 'drizzle-orm/pg-core'
 
 // --- Enums (ported 1:1 from the former Prisma schema) ---
-export const currencyEnum = pgEnum('currency', ['USD', 'VES', 'EUR'])
+// Mirrors `currencies` in shared/schemas.ts. APPEND new codes only — reordering
+// forces Postgres to recreate the type across every column that uses it, and so
+// does removing one: see migration 0025, which retired the USD-pegged
+// stablecoins and had to rewrite every row before the type could be narrowed.
+export const currencyEnum = pgEnum('currency', [
+  'USD',
+  'VES',
+  'EUR',
+  'BTC',
+  'ETH',
+  'SOL',
+  'BNB',
+])
 export const accountTypeEnum = pgEnum('account_type', [
   'CASH',
   'INVESTMENT',
@@ -31,12 +43,6 @@ export const accountTypeEnum = pgEnum('account_type', [
   'OTHER_LIABILITY',
 ])
 export const transactionTypeEnum = pgEnum('transaction_type', ['INCOME', 'EXPENSE'])
-// Cadences for scheduled/recurring transactions (mirrors `cadences` in shared/schemas.ts).
-export const cadenceEnum = pgEnum('recurring_cadence', ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'])
-// How the user answered a due recurring occurrence (mirrors `occurrenceStatuses`).
-// PAID = it was charged to my account (a transaction exists); SKIPPED = no charge
-// on my account this period (cancelled, waived, or someone else paid it).
-export const recurringOccurrenceStatusEnum = pgEnum('recurring_occurrence_status', ['PAID', 'SKIPPED'])
 // Which of a parent's two possible fees a fee row represents (see feeOfId).
 export const feeKindEnum = pgEnum('fee_kind', ['INTERNAL', 'EXTERNAL'])
 // Monthly-task priority (mirrors `taskPriorities` in shared/schemas.ts).
@@ -65,7 +71,7 @@ export const users = pgTable('users', {
   // digest/chat prompts when present (see server/utils/digest.ts, aiChat.ts);
   // every AI feature works the same without any of it.
   jobTitle: text('job_title'),
-  income: numeric('income', { precision: 14, scale: 2 }),
+  income: numeric('income', { precision: 24, scale: 8 }),
   incomeCurrency: currencyEnum('income_currency'),
   employmentType: employmentTypeEnum('employment_type'),
   maritalStatus: maritalStatusEnum('marital_status'),
@@ -86,7 +92,7 @@ export const accounts = pgTable('accounts', {
   name: text('name').notNull(),
   type: accountTypeEnum('type').notNull().default('CASH'),
   currency: currencyEnum('currency').notNull().default('USD'),
-  initialBalance: numeric('initial_balance', { precision: 14, scale: 2 }).notNull().default('0'),
+  initialBalance: numeric('initial_balance', { precision: 24, scale: 8 }).notNull().default('0'),
   archived: boolean('archived').notNull().default(false),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -118,7 +124,7 @@ export const transactions = pgTable('transactions', {
   accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'restrict' }),
   categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
   type: transactionTypeEnum('type').notNull(),
-  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  amount: numeric('amount', { precision: 24, scale: 8 }).notNull(),
   currency: currencyEnum('currency').notNull(),
   // Daily precision (no time component); stored/returned as 'yyyy-MM-dd' string.
   date: date('date').notNull(),
@@ -132,9 +138,9 @@ export const transactions = pgTable('transactions', {
   feeKind: feeKindEnum('fee_kind'),
   // POST-MVP blob: receipt object pathname (nullable until the feature ships).
   receiptPathname: text('receipt_pathname'),
-  // Provenance: set when this row was materialized from a recurring template.
-  // Informational only — the row copies the template's values at creation, so
-  // editing/deleting the template never rewrites history (hence set null).
+  // The monthly bill this row pays. A bill is "paid in month M" when at least
+  // one row linked here is dated in M. The row keeps its own values, so editing
+  // or deleting the bill never rewrites history (hence set null).
   recurringId: uuid('recurring_id').references((): AnyPgColumn => recurringTransactions.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -151,7 +157,7 @@ export const goals = pgTable('goals', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  targetAmount: numeric('target_amount', { precision: 14, scale: 2 }).notNull(),
+  targetAmount: numeric('target_amount', { precision: 24, scale: 8 }).notNull(),
   currency: currencyEnum('currency').notNull().default('USD'),
   // Progress is the combined balance of the linked asset accounts (see goalAccounts);
   // startDate is now informational ("saving since") — it no longer gates the sum.
@@ -185,7 +191,7 @@ export const budgets = pgTable('budgets', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   categoryId: uuid('category_id').notNull().references(() => categories.id, { onDelete: 'cascade' }),
   currency: currencyEnum('currency').notNull().default('USD'),
-  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  amount: numeric('amount', { precision: 24, scale: 8 }).notNull(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
 }, t => [
@@ -198,7 +204,7 @@ export const budgets = pgTable('budgets', {
 export const budgetIncomes = pgTable('budget_incomes', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   currency: currencyEnum('currency').notNull(),
-  amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+  amount: numeric('amount', { precision: 24, scale: 8 }).notNull(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
 }, t => [
   primaryKey({ columns: [t.userId, t.currency] }),
@@ -226,7 +232,7 @@ export const shoppingListItems = pgTable('shopping_list_items', {
   name: text('name').notNull(),
   // Fractional quantities are common ("1.5 kg"); row total = quantity × unitPrice.
   quantity: numeric('quantity', { precision: 10, scale: 3 }).notNull().default('1'),
-  unitPrice: numeric('unit_price', { precision: 14, scale: 2 }).notNull(),
+  unitPrice: numeric('unit_price', { precision: 24, scale: 8 }).notNull(),
   checked: boolean('checked').notNull().default(false),
   // Server-assigned (max + 1 per list) so rows keep their typing order.
   position: integer('position').notNull(),
@@ -236,12 +242,38 @@ export const shoppingListItems = pgTable('shopping_list_items', {
   index('shopping_list_items_list_id_idx').on(t.listId),
 ])
 
+// Task projects: the top-level partition of the tasks page ("Work", "Life", a
+// side project). One level above task_categories — a project holds topics, a
+// topic holds tasks. Every task, long task and category belongs to exactly one
+// project (`project_id` is NOT NULL below), so the tab bar is total: there is no
+// "All" and no "Unassigned" tab to fall through to. Tasks and long tasks carry
+// projectId directly rather than deriving it through their category, so an
+// *uncategorized* task still has a home; the server keeps the two coherent (see
+// resolveTaskProject). No `position` column: creation order is the tab order.
+export const taskProjects = pgTable('task_projects', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  // Same curated icon set + goalColors accent as task categories.
+  icon: text('icon'),
+  color: text('color'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
+}, t => [
+  unique('task_projects_user_id_name_key').on(t.userId, t.name),
+  index('task_projects_user_id_idx').on(t.userId),
+])
+
 // Monthly-task topics (GTD contexts like "Casa", "Salud"). Separate from the
 // finance `categories` table on purpose — those are INCOME/EXPENSE transaction
 // categories and feed every transaction picker.
 export const taskCategories = pgTable('task_categories', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // Which project this topic lives under — the hierarchy itself. `restrict` is
+  // the backstop for the delete flow: a project holding anything can only be
+  // deleted after its contents move elsewhere (task-projects/[id].delete.ts).
+  projectId: uuid('project_id').notNull().references(() => taskProjects.id, { onDelete: 'restrict' }),
   name: text('name').notNull(),
   // Curated Lucide icon name + accent color name (see shared/schemas.ts).
   icon: text('icon'),
@@ -251,19 +283,26 @@ export const taskCategories = pgTable('task_categories', {
 }, t => [
   unique('task_categories_user_id_name_key').on(t.userId, t.name),
   index('task_categories_user_id_idx').on(t.userId),
+  index('task_categories_project_id_idx').on(t.projectId),
 ])
 
-// Long tasks: GTD projects/commitments that outlive a month ("Learn English").
-// Not month-scoped; targetDate is a free deadline. Monthly tasks may link here
-// as next actions (tasks.longTaskId) — progress is derived from those links.
+// Long tasks: commitments that outlive a month ("Learn English"). Not
+// month-scoped and deliberately without a deadline — they're done when the user
+// says so. `targetMonth` ('yyyy-MM', like tasks.month) is only a loose horizon.
+// Monthly tasks may link here as next actions (tasks.longTaskId) — progress is
+// derived from those links.
 export const longTasks = pgTable('long_tasks', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // Mirrors the category's project when categorized, standalone when not — same
+  // rule as tasks.projectId.
+  projectId: uuid('project_id').notNull().references(() => taskProjects.id, { onDelete: 'restrict' }),
   categoryId: uuid('category_id').references(() => taskCategories.id, { onDelete: 'set null' }),
   title: text('title').notNull(),
   notes: text('notes'),
   priority: taskPriorityEnum('priority').notNull().default('MEDIUM'),
-  targetDate: date('target_date'),
+  // Optional 'yyyy-MM' horizon ("by the end of December"), never a hard due day.
+  targetMonth: text('target_month'),
   done: boolean('done').notNull().default(false),
   // Server-managed: set on the done false→true transition, cleared on true→false.
   completedAt: timestamp('completed_at'),
@@ -271,6 +310,7 @@ export const longTasks = pgTable('long_tasks', {
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
 }, t => [
   index('long_tasks_user_id_idx').on(t.userId),
+  index('long_tasks_project_id_idx').on(t.projectId),
 ])
 
 // GTD-style monthly tasks: things to finish before month end. Standalone — no
@@ -278,6 +318,10 @@ export const longTasks = pgTable('long_tasks', {
 export const tasks = pgTable('tasks', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // The project this task is filed under. Stored rather than joined through the
+  // category so an uncategorized task still has a home; when a category *is* set
+  // the server forces this to match it (see index.post.ts / [id].patch.ts).
+  projectId: uuid('project_id').notNull().references(() => taskProjects.id, { onDelete: 'restrict' }),
   // Deleting a topic keeps its tasks (they become uncategorized).
   categoryId: uuid('category_id').references(() => taskCategories.id, { onDelete: 'set null' }),
   // Optional next-action link to a long task; the monthly work is real history,
@@ -302,6 +346,7 @@ export const tasks = pgTable('tasks', {
 }, t => [
   // Serves both the month view and the "pending in earlier months" scan.
   index('tasks_user_id_month_idx').on(t.userId, t.month),
+  index('tasks_user_id_project_id_month_idx').on(t.userId, t.projectId, t.month),
   index('tasks_category_id_idx').on(t.categoryId),
   index('tasks_long_task_id_idx').on(t.longTaskId),
 ])
@@ -364,60 +409,36 @@ export const transactionRules = pgTable('transaction_rules', {
   index('transaction_rules_user_id_idx').on(t.userId),
 ])
 
-// Scheduled/recurring transaction templates (internet, gym, rent, salary).
+// Monthly bills (internet, gym, rent): a checklist, not a scheduler. Nothing
+// is ever auto-created — prices drift (VES especially), so a bill only says
+// what to expect. Paying one is an ordinary transaction with `recurringId`
+// set, entered through the transaction modal; whether a month is paid is
+// derived from those links, never stored.
 //
-// CONFIRM-FIRST, never auto-materialized: real-world bills change price and are
-// sometimes not paid by the user at all (a family member covers one). Writing a
-// transaction on a timer would invent charges that never happened, at amounts
-// that are wrong. So a template only *derives* due dates (see
-// server/utils/recurringSchedule.ts) — a due date with no recurringOccurrences
-// row is "pending" and the user is asked. Answering is what writes data.
-//
-// No stored currency — inherited from the account when an occurrence is confirmed.
+// No stored currency — a payment is always in the bill's account currency.
 export const recurringTransactions = pgTable('recurring_transactions', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  // Cascade (not restrict like transactions): a deleted account can never come due again.
+  // Cascade (not restrict like transactions): a deleted account takes its bills.
   accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
   categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
   type: transactionTypeEnum('type').notNull(),
-  // Optional *estimate* only — it prefills the review form and feeds the forecast.
-  // The charged figure is whatever the user types when confirming (prices drift).
-  amount: numeric('amount', { precision: 14, scale: 2 }),
-  // Required — doubles as the template's display name and the rules-matching text.
+  // Optional *estimate* only — used until the bill has a real payment, after
+  // which the last paid amount wins.
+  amount: numeric('amount', { precision: 24, scale: 8 }),
+  // Required — doubles as the bill's display name and the rules-matching text.
   description: text('description').notNull(),
-  cadence: cadenceEnum('cadence').notNull(),
-  // The anchor: occurrence n is startDate stepped n times by cadence.
+  // Read at month granularity: the bill applies to every month from
+  // startDate's month through endDate's (when set). The day is the default
+  // payment day when catching up on a past month.
   startDate: date('start_date').notNull(),
   endDate: date('end_date'),
-  // Disabled templates stop coming due but keep their answered history.
+  // Paused bills drop off the checklist but keep their payment history.
   enabled: boolean('enabled').notNull().default(true),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
 }, t => [
   index('recurring_transactions_user_id_idx').on(t.userId),
-])
-
-// The answer log: one row per *answered* due date. Absence is the pending
-// signal, so nothing here is ever pre-seeded — the row is written when the user
-// says "paid" (with the transaction it created) or "skipped" (with why).
-export const recurringOccurrences = pgTable('recurring_occurrences', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  recurringId: uuid('recurring_id').notNull().references(() => recurringTransactions.id, { onDelete: 'cascade' }),
-  // The derived date this answers — not the date the user actually paid.
-  dueDate: date('due_date').notNull(),
-  status: recurringOccurrenceStatusEnum('status').notNull(),
-  // Set only for PAID. `set null` keeps the answer if the transaction is deleted
-  // elsewhere; undoing from the recurring page deletes both together.
-  transactionId: uuid('transaction_id').references(() => transactions.id, { onDelete: 'set null' }),
-  // Free-text reason, mostly for skips ("mom paid it").
-  note: text('note'),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-}, t => [
-  // One answer per due date — the idempotency guard against a double-submitted review.
-  unique('recurring_occurrences_recurring_id_due_date_key').on(t.recurringId, t.dueDate),
-  index('recurring_occurrences_user_id_due_date_idx').on(t.userId, t.dueDate),
 ])
 
 // Reconciliation checkpoints: "on this date the real bank/platform balance was
@@ -431,8 +452,12 @@ export const accountReconciliations = pgTable('account_reconciliations', {
   accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
   // The balance read off the real bank/platform that day. Same sign convention
   // as balances: liabilities store a positive "amount owed".
-  statedBalance: numeric('stated_balance', { precision: 14, scale: 2 }).notNull(),
+  statedBalance: numeric('stated_balance', { precision: 24, scale: 8 }).notNull(),
   date: date('date').notNull(),
+  // Optional reason, in the user's words ("months of BDV history never
+  // registered", "bank interest"). Also becomes the description of the
+  // adjustment transaction, so the correction explains itself in the list.
+  note: text('note'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, t => [
   index('account_reconciliations_user_id_idx').on(t.userId),
@@ -507,13 +532,13 @@ export const usersRelations = relations(users, ({ many }) => ({
   goals: many(goals),
   budgets: many(budgets),
   shoppingLists: many(shoppingLists),
+  taskProjects: many(taskProjects),
   taskCategories: many(taskCategories),
   tasks: many(tasks),
   longTasks: many(longTasks),
   notes: many(notes),
   transactionRules: many(transactionRules),
   recurringTransactions: many(recurringTransactions),
-  recurringOccurrences: many(recurringOccurrences),
   aiGenerations: many(aiGenerations),
   chatConversations: many(chatConversations),
   chatMessages: many(chatMessages),
@@ -587,20 +612,30 @@ export const shoppingListItemsRelations = relations(shoppingListItems, ({ one })
   list: one(shoppingLists, { fields: [shoppingListItems.listId], references: [shoppingLists.id] }),
 }))
 
+export const taskProjectsRelations = relations(taskProjects, ({ one, many }) => ({
+  user: one(users, { fields: [taskProjects.userId], references: [users.id] }),
+  categories: many(taskCategories),
+  tasks: many(tasks),
+  longTasks: many(longTasks),
+}))
+
 export const taskCategoriesRelations = relations(taskCategories, ({ one, many }) => ({
   user: one(users, { fields: [taskCategories.userId], references: [users.id] }),
+  project: one(taskProjects, { fields: [taskCategories.projectId], references: [taskProjects.id] }),
   tasks: many(tasks),
   longTasks: many(longTasks),
 }))
 
 export const tasksRelations = relations(tasks, ({ one }) => ({
   user: one(users, { fields: [tasks.userId], references: [users.id] }),
+  project: one(taskProjects, { fields: [tasks.projectId], references: [taskProjects.id] }),
   category: one(taskCategories, { fields: [tasks.categoryId], references: [taskCategories.id] }),
   longTask: one(longTasks, { fields: [tasks.longTaskId], references: [longTasks.id] }),
 }))
 
 export const longTasksRelations = relations(longTasks, ({ one, many }) => ({
   user: one(users, { fields: [longTasks.userId], references: [users.id] }),
+  project: one(taskProjects, { fields: [longTasks.projectId], references: [taskProjects.id] }),
   category: one(taskCategories, { fields: [longTasks.categoryId], references: [taskCategories.id] }),
   tasks: many(tasks),
 }))
@@ -623,11 +658,4 @@ export const recurringTransactionsRelations = relations(recurringTransactions, (
   account: one(accounts, { fields: [recurringTransactions.accountId], references: [accounts.id] }),
   category: one(categories, { fields: [recurringTransactions.categoryId], references: [categories.id] }),
   transactions: many(transactions),
-  occurrences: many(recurringOccurrences),
-}))
-
-export const recurringOccurrencesRelations = relations(recurringOccurrences, ({ one }) => ({
-  user: one(users, { fields: [recurringOccurrences.userId], references: [users.id] }),
-  recurring: one(recurringTransactions, { fields: [recurringOccurrences.recurringId], references: [recurringTransactions.id] }),
-  transaction: one(transactions, { fields: [recurringOccurrences.transactionId], references: [transactions.id] }),
 }))
