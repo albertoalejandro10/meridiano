@@ -7,18 +7,21 @@ import { db } from '@nuxthub/db'
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
 
-  const [items, categories] = await Promise.all([
+  const [items, categories, rates] = await Promise.all([
     gatherRecurringItems(userId),
     db.query.categories.findMany({
       where: (c, { eq }) => eq(c.userId, userId),
       columns: { id: true, name: true, slug: true, icon: true },
     }),
+    usdRates(),
   ])
 
   const categoryById = new Map(categories.map(c => [c.id, c]))
   return {
+    // Restated in USD (valueRecurringItem) so the card reads in the page's
+    // currency.
     items: items.map(item => ({
-      ...item,
+      ...valueRecurringItem(item, rates),
       categoryName: (item.categoryId && categoryById.get(item.categoryId)?.name) ?? null,
       // Seeded categories are rendered from the slug (categories.defaults.<slug>);
       // categoryName is the fallback for ones the user created.

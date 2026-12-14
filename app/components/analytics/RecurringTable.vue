@@ -8,6 +8,10 @@ export interface RecurringRow {
   categoryIcon: string | null
   cadence: 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY'
   averageAmount: number
+  // The amounts above are valued into the page's currency; these are the
+  // account's own, and are what a new template must be prefilled with.
+  nativeCurrency: string
+  nativeAverageAmount: number
   lastDate: string
   nextExpectedDate: string
   occurrences: number
@@ -32,9 +36,8 @@ const hasInactive = computed(() => props.items.some(item => !item.active))
 const monthlyTotal = computed(() =>
   props.items.filter(item => item.active).reduce((sum, item) => sum + item.monthlyEquivalent, 0))
 
-// Detection is read-only guesswork from history. "Track this" promotes a row
-// into a real template, so the app starts *asking* whether each period was paid
-// instead of only noticing it afterwards.
+// Detection is read-only guesswork from history. "Track this" promotes a
+// monthly row into a bill on the monthly checklist.
 const recurringStore = useRecurringStore()
 const { templates } = storeToRefs(recurringStore)
 
@@ -48,10 +51,11 @@ function isTracked(item: RecurringRow) {
 function track(item: RecurringRow) {
   recurringStore.openCreate({
     description: item.name,
-    cadence: item.cadence,
     // A typical charge, not the last one — a single spike shouldn't become the
-    // standing estimate. The review form prefers real history anyway.
-    amount: Math.round(item.averageAmount * 100) / 100,
+    // standing estimate. Real payments replace it anyway. Native,
+    // and rounded to that currency: the template writes into an account
+    // denominated in it, and cents are wrong for a coin.
+    amount: roundToCurrency(item.nativeAverageAmount, item.nativeCurrency),
     categoryId: item.categoryId,
     startDate: item.nextExpectedDate,
     type: 'EXPENSE',
@@ -117,17 +121,18 @@ function track(item: RecurringRow) {
               ≈ {{ formatMoney(item.monthlyEquivalent, item.currency) }}/{{ t('analytics.recurring.perMonth') }}
             </p>
           </div>
+          <!-- Bills are monthly-only, so only a monthly pattern can become one -->
           <UButton
-            v-if="!isTracked(item)"
+            v-if="!isTracked(item) && item.cadence === 'MONTHLY'"
             :label="t('analytics.recurring.track')"
-            icon="i-lucide-repeat"
+            icon="i-lucide-receipt-text"
             color="neutral"
             variant="subtle"
             size="xs"
             @click="track(item)"
           />
           <UBadge
-            v-else
+            v-else-if="isTracked(item)"
             :label="t('analytics.recurring.tracked')"
             icon="i-lucide-check"
             color="neutral"

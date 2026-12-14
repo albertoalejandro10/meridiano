@@ -159,3 +159,30 @@ export async function gatherRecurringItems(userId: string): Promise<RecurringIte
     toDateStr(new Date()),
   )
 }
+
+/**
+ * One detected item with its amounts restated in USD at today's spot. Each item
+ * is one bill, so nothing merges. Shared by the recurring endpoint and the
+ * chat's recurring tool.
+ */
+export function valueRecurringItem(item: RecurringItem, rates: Record<string, number>) {
+  const factor = usdFactor(item.currency, rates)
+  const valued = factor == null || factor === 1
+    ? item
+    : {
+        ...item,
+        currency: 'USD',
+        averageAmount: item.averageAmount * factor,
+        lastAmount: item.lastAmount * factor,
+        monthlyEquivalent: item.monthlyEquivalent * factor,
+        recent: item.recent.map(r => ({ ...r, amount: r.amount * factor })),
+      }
+  return {
+    ...valued,
+    // "Track this" prefills a real template that writes into an account in
+    // its OWN currency, so the prefill must stay native — a USD estimate on
+    // a BTC bill is off by five orders of magnitude.
+    nativeCurrency: item.currency,
+    nativeAverageAmount: item.averageAmount,
+  }
+}
