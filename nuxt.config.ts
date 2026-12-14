@@ -1,6 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
-  modules: ['@nuxthub/core', '@nuxt/ui', 'nuxt-charts', '@pinia/nuxt', 'nuxt-auth-utils', 'motion-v/nuxt', '@nuxtjs/i18n', '@comark/nuxt'],
+  modules: ['@nuxthub/core', '@nuxt/ui', 'nuxt-charts', '@pinia/nuxt', 'nuxt-auth-utils', 'motion-v/nuxt', '@nuxtjs/i18n', '@comark/nuxt', '@vueuse/nuxt'],
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
   css: ['~/assets/css/main.css'],

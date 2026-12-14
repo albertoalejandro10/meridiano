@@ -1,3 +1,4 @@
+import { refDebounced } from '@vueuse/core'
 import type { NoteInput } from '~~/shared/schemas'
 import type { NoteFilters } from '~/composables/useNotes'
 
@@ -10,17 +11,11 @@ export const useNotesStore = defineStore('notes', () => {
   // reaches the query — a request per keystroke would also mean a cache entry
   // per keystroke, since the key is derived from the filters.
   const searchInput = ref('')
-  const search = ref('')
+  const search = refDebounced(searchInput, 250)
   const activeTag = ref<string | undefined>()
 
-  let searchTimer: ReturnType<typeof setTimeout> | undefined
-  watch(searchInput, (value) => {
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(() => { search.value = value.trim() }, 250)
-  })
-
   const filters = computed<NoteFilters>(() => ({
-    search: search.value || undefined,
+    search: search.value.trim() || undefined,
     tag: activeTag.value,
   }))
 
@@ -31,12 +26,10 @@ export const useNotesStore = defineStore('notes', () => {
 
   function clearFilters() {
     searchInput.value = ''
-    search.value = ''
     activeTag.value = undefined
-    clearTimeout(searchTimer)
   }
 
-  const hasFilters = computed(() => !!search.value || !!activeTag.value)
+  const hasFilters = computed(() => !!searchInput.value || !!activeTag.value)
 
   const { confirm } = useConfirm()
   const { run } = useMutations()
